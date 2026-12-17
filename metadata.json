@@ -1,0 +1,6 @@
+{
+  "name": "DARK QUEEN",
+  "description": "Gothic Dark Tarot tactical chess with 52 data-driven cards, 45-degree tabletop perspective, Blood-to-Mana combat, dynamic Castlevania-inspired Gothic Rock audio, and P2P online rooms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

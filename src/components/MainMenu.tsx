@@ -1,0 +1,654 @@
+/**
+ * Dedicated Title Screen & Match/P2P Lobby for DARK QUEEN.
+ * - Full-bleed Gothic Woodcut key art backdrop with seamless obsidian edge scrim
+ * - Official Title: DARK QUEEN (no parenthetical subtitle)
+ * - Player Chest Badge Name input (Tarot placeholder: NOCTIS)
+ * - 6 complete menu destinations:
+ *   1) Play vs Bot (3 difficulties + Random 52 vs Deck mode)
+ *   2) Play Local 2P (both badge names + Random 52 vs Deck mode)
+ *   3) Online P2P Room (Create DQ-XXXX code + copyable invite link, or Join by code)
+ *   4) 52-Card Catalog & Custom Deckbuilder
+ *   5) Tutorial
+ *   6) Settings
+ */
+
+import React, { useMemo, useState } from 'react';
+import { GAME_BALANCE } from '../config/balance';
+import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
+import { TITLE_KEY_ART_URL } from '../data/scenes';
+import { getDict, pickText, SUPPORTED_LOCALES } from '../i18n';
+import { buildInviteUrl, type P2PStatus } from '../net/p2p';
+import type {
+  BotDifficulty,
+  CustomDeck,
+  DeckPlayMode,
+  Locale,
+  UserPreferences,
+} from '../game/types';
+import { DarkQueenCrownLogo } from './WoodcutArt';
+
+export interface StartMatchConfig {
+  mode: 'bot' | 'local';
+  difficulty: BotDifficulty;
+  deckPlayMode: DeckPlayMode;
+  whiteName: string;
+  blackName: string;
+  whiteDeckIds: string[];
+  blackDeckIds: string[];
+}
+
+interface MainMenuProps {
+  prefs: UserPreferences;
+  customDecks: CustomDeck[];
+  initialRoomCode: string;
+  p2pStatus: P2PStatus;
+  p2pRoomCode: string;
+  p2pError: string | null;
+  onUpdatePrefs: (next: UserPreferences) => void;
+  onStartMatch: (config: StartMatchConfig) => void;
+  onHostP2PRoom: (opts: {
+    deckPlayMode: DeckPlayMode;
+    hostName: string;
+    hostDeckIds: string[];
+  }) => void;
+  onJoinP2PRoom: (opts: {
+    roomCode: string;
+    guestName: string;
+    guestDeckIds: string[];
+  }) => void;
+  onCancelP2P: () => void;
+  onOpenCatalog: () => void;
+  onOpenTutorial: () => void;
+  onOpenSettings: () => void;
+}
+
+export const MainMenu: React.FC<MainMenuProps> = ({
+  prefs,
+  customDecks,
+  initialRoomCode,
+  p2pStatus,
+  p2pRoomCode,
+  p2pError,
+  onUpdatePrefs,
+  onStartMatch,
+  onHostP2PRoom,
+  onJoinP2PRoom,
+  onCancelP2P,
+  onOpenCatalog,
+  onOpenTutorial,
+  onOpenSettings,
+}) => {
+  const t = getDict(prefs.locale);
+  const [subModal, setSubModal] = useState<'none' | 'bot' | 'local' | 'p2p'>(() =>
+    initialRoomCode ? 'p2p' : 'none',
+  );
+
+  // Setup state
+  const [difficulty, setDifficulty] = useState<BotDifficulty>('occultist');
+  const [deckPlayMode, setDeckPlayMode] = useState<DeckPlayMode>('random_all');
+  const [whiteDeckChoice, setWhiteDeckChoice] = useState<string>(CLASS_DECK_PRESETS[0].id);
+  const [blackDeckChoice, setBlackDeckChoice] = useState<string>(CLASS_DECK_PRESETS[1].id);
+  const [localOpponentName, setLocalOpponentName] = useState<string>(
+    GAME_BALANCE.defaultSecondPlayerBadgeName,
+  );
+
+  // P2P Lobby state
+  const [p2pTab, setP2pTab] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
+  const [joinCodeInput, setJoinCodeInput] = useState<string>(initialRoomCode);
+  const [copiedFlag, setCopiedFlag] = useState<boolean>(false);
+
+  const allDeckOptions = useMemo(() => {
+    const presets = CLASS_DECK_PRESETS.map((p) => ({
+      id: p.id,
+      label: pickText(p.name, prefs.locale),
+      desc: pickText(p.description, prefs.locale),
+      cardIds: p.cardIds,
+    }));
+    const custom = customDecks.map((d) => ({
+      id: d.id,
+      label: `${d.name} (${d.cardIds.length})`,
+      desc: prefs.locale === 'pt-BR' ? 'Baralho personalizado' : 'Custom deck',
+      cardIds: d.cardIds,
+    }));
+    return [...presets, ...custom];
+  }, [customDecks, prefs.locale]);
+
+  const resolveDeckIds = (choiceId: string): string[] => {
+    if (deckPlayMode === 'random_all') return [...ALL_52_CARD_IDS];
+    return allDeckOptions.find((d) => d.id === choiceId)?.cardIds ?? [...ALL_52_CARD_IDS];
+  };
+
+  const handleCopyInvite = async () => {
+    if (!p2pRoomCode) return;
+    const url = buildInviteUrl(p2pRoomCode);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedFlag(true);
+      window.setTimeout(() => setCopiedFlag(false), 2000);
+    } catch {
+      /* fallback ignored in restricted contexts */
+    }
+  };
+
+  const handleQuickBotStart = () => {
+    onStartMatch({
+      mode: 'bot',
+      difficulty,
+      deckPlayMode,
+      whiteName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
+      blackName: '', // Engine assigns random Tarot character name (MALAKOR, VESPERA, CORVUS, SOLARIS)
+      whiteDeckIds: resolveDeckIds(whiteDeckChoice),
+      blackDeckIds: resolveDeckIds(blackDeckChoice),
+    });
+  };
+
+  const handleLocalStart = () => {
+    onStartMatch({
+      mode: 'local',
+      difficulty: 'occultist',
+      deckPlayMode,
+      whiteName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
+      blackName: localOpponentName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
+      whiteDeckIds: resolveDeckIds(whiteDeckChoice),
+      blackDeckIds: resolveDeckIds(blackDeckChoice),
+    });
+  };
+
+  const renderCardModeSelector = (showSecondDeck: boolean) => (
+    <div className="space-y-2.5">
+      <div className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
+        {t.setup.cardModeLabel}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => setDeckPlayMode('random_all')}
+          className={`p-3 text-left border rounded-[3px] transition-colors cursor-pointer ${
+            deckPlayMode === 'random_all'
+              ? 'bg-[#211B11] border-[#E8C96B] text-[#F4EFE6]'
+              : 'bg-[#121218] border-[#D4AF37]/25 text-[#B8B2A6] hover:border-[#D4AF37]/50'
+          }`}
+        >
+          <div className="font-display text-xs font-bold uppercase tracking-wider text-[#F6DE8D]">
+            {t.setup.modeRandomAll}
+          </div>
+          <div className="text-[11px] text-[#C8C2B6] mt-0.5">{t.setup.modeRandomAllDesc}</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setDeckPlayMode('decks')}
+          className={`p-3 text-left border rounded-[3px] transition-colors cursor-pointer ${
+            deckPlayMode === 'decks'
+              ? 'bg-[#211B11] border-[#E8C96B] text-[#F4EFE6]'
+              : 'bg-[#121218] border-[#D4AF37]/25 text-[#B8B2A6] hover:border-[#D4AF37]/50'
+          }`}
+        >
+          <div className="font-display text-xs font-bold uppercase tracking-wider text-[#F6DE8D]">
+            {t.setup.modeDecks}
+          </div>
+          <div className="text-[11px] text-[#C8C2B6] mt-0.5">{t.setup.modeDecksDesc}</div>
+        </button>
+      </div>
+
+      {deckPlayMode === 'decks' && (
+        <div className={`grid gap-2 ${showSecondDeck ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-[#B8B2A6]">{t.setup.chooseDeck}</span>
+            <select
+              value={whiteDeckChoice}
+              onChange={(e) => setWhiteDeckChoice(e.target.value)}
+              className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/40 rounded-[3px] text-xs text-[#F4EFE6]"
+            >
+              {allDeckOptions.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {showSecondDeck && (
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[#B8B2A6]">{t.setup.chooseOpponentDeck}</span>
+              <select
+                value={blackDeckChoice}
+                onChange={(e) => setBlackDeckChoice(e.target.value)}
+                className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/40 rounded-[3px] text-xs text-[#F4EFE6]"
+              >
+                {allDeckOptions.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <main className="relative min-h-[100dvh] w-full overflow-hidden bg-[#08080A] flex flex-col justify-between">
+      {/* Full-bleed Woodcut Title Key Art Backdrop (scaled slightly to crop outer margin seamlessly) */}
+      <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
+        <img
+          src={TITLE_KEY_ART_URL}
+          alt=""
+          className="w-full h-full object-cover object-[72%_center] scale-[1.07] opacity-80"
+        />
+        {/* Deep obsidian left-to-right & vignette scrim for crisp WCAG AA readability */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(90deg, rgba(8,8,10,0.96) 0%, rgba(8,8,10,0.88) 42%, rgba(8,8,10,0.45) 75%, rgba(8,8,10,0.78) 100%)',
+          }}
+        />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse at 68% 45%, transparent 32%, rgba(8,8,10,0.9) 100%)',
+          }}
+        />
+      </div>
+
+      {/* Top minimal utility strip: Language Switch only (no website navbar bloat) */}
+      <header className="relative z-20 flex items-center justify-end px-5 py-4">
+        <div className="flex items-center border border-[#D4AF37]/40 bg-[#0D0D12]/90 rounded-[3px] overflow-hidden">
+          {SUPPORTED_LOCALES.map((loc) => (
+            <button
+              key={loc.code}
+              type="button"
+              onClick={() => onUpdatePrefs({ ...prefs, locale: loc.code })}
+              className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold tracking-wider cursor-pointer transition-colors ${
+                prefs.locale === loc.code
+                  ? 'bg-[#D4AF37] text-[#08080A]'
+                  : 'text-[#C8C2B6] hover:text-[#F4EFE6]'
+              }`}
+            >
+              {loc.code === 'pt-BR' ? 'PT-BR' : 'EN'}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {/* Main Left-Aligned Gothic Title & Menu Column */}
+      <div className="relative z-20 flex-1 flex items-center px-6 sm:px-12 lg:px-20 py-4">
+        <div className="w-full max-w-[440px] space-y-6">
+          {/* Crown Emblem + Official Title: DARK QUEEN */}
+          <div className="space-y-3">
+            <div className="flex items-center gap-3.5">
+              <DarkQueenCrownLogo className="w-14 h-14 shrink-0" />
+              <div>
+                <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-[0.14em] text-[#F4EFE6] leading-none">
+                  {t.appName}
+                </h1>
+                <div className="h-[1px] w-full mt-2 bg-gradient-to-r from-[#D4AF37] via-[#D4AF37]/50 to-transparent" />
+              </div>
+            </div>
+            <p className="text-sm text-[#C8C2B6] leading-relaxed">{t.tagline}</p>
+          </div>
+
+          {/* Player Chest Badge Name Input (Tarot universe placeholder: NOCTIS) */}
+          <label className="block space-y-1.5">
+            <span className="block text-[11px] font-display uppercase tracking-[0.16em] text-[#E8C96B]">
+              {t.menu.badgeLabel}
+            </span>
+            <input
+              type="text"
+              maxLength={16}
+              value={prefs.playerName}
+              onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
+              placeholder={GAME_BALANCE.defaultPlayerBadgeName}
+              className="w-full px-3.5 py-2.5 min-h-[44px] bg-[#0D0D12]/92 border border-[#D4AF37]/55 focus:border-[#E8C96B] rounded-[3px] font-display text-sm tracking-[0.14em] uppercase text-[#F4EFE6] placeholder-[#7B7682] focus:outline-none"
+            />
+          </label>
+
+          {/* Primary Play Modes */}
+          <nav aria-label="Menu Principal" className="space-y-2.5">
+            <button
+              type="button"
+              data-start="true"
+              onClick={() => setSubModal('bot')}
+              className="w-full flex items-center justify-between px-5 py-3.5 min-h-[52px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] shadow-[0_8px_28px_rgba(212,175,55,0.28)] transition-all cursor-pointer"
+            >
+              <span>♟ {t.menu.playBot}</span>
+              <span aria-hidden="true">→</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubModal('local')}
+              className="w-full flex items-center justify-between px-5 py-3 min-h-[48px] bg-[#121219]/92 hover:bg-[#1B1A24] border border-[#D4AF37]/55 text-[#F4EFE6] font-display text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+            >
+              <span>⚔ {t.menu.playLocal}</span>
+              <span className="text-[#D4AF37]" aria-hidden="true">→</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubModal('p2p')}
+              className="w-full flex items-center justify-between px-5 py-3 min-h-[48px] bg-[#121219]/92 hover:bg-[#1B1A24] border border-[#D4AF37]/55 text-[#F4EFE6] font-display text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+            >
+              <span>✦ {t.menu.onlineRoom}</span>
+              <span className="text-[#D4AF37]" aria-hidden="true">→</span>
+            </button>
+
+            {/* Secondary Utilities: Catalog, Tutorial, Settings */}
+            <div className="grid grid-cols-3 gap-2 pt-1.5">
+              <button
+                type="button"
+                onClick={onOpenCatalog}
+                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+              >
+                {t.menu.catalog}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenTutorial}
+                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+              >
+                {t.menu.tutorial}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+              >
+                {t.menu.settings}
+              </button>
+            </div>
+          </nav>
+        </div>
+      </div>
+
+      {/* Subtle bottom breathing spacer */}
+      <div className="relative z-10 h-6" />
+
+      {/* BOT SETUP MODAL */}
+      {subModal === 'bot' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.menu.playBot}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+        >
+          <div className="w-full max-w-[520px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+              <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
+                {t.menu.playBot}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSubModal('none')}
+                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+              >
+                {t.menu.close}
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {/* Difficulty */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
+                  {t.setup.difficultyLabel}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['apprentice', 'occultist', 'grandmaster'] as BotDifficulty[]).map((diff) => (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => setDifficulty(diff)}
+                      className={`py-2.5 px-2 min-h-[42px] text-xs font-display font-semibold uppercase tracking-wider border rounded-[3px] cursor-pointer ${
+                        difficulty === diff
+                          ? 'bg-[#D4AF37] border-[#F6DE8D] text-[#08080A]'
+                          : 'bg-[#14131B] border-[#D4AF37]/30 text-[#C8C2B6]'
+                      }`}
+                    >
+                      {t.setup[diff]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {renderCardModeSelector(false)}
+
+              <button
+                type="button"
+                data-testid="confirm-start-bot"
+                onClick={handleQuickBotStart}
+                className="w-full py-3.5 min-h-[48px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.16em] rounded-[3px] cursor-pointer"
+              >
+                {t.setup.startMatch}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LOCAL 2P SETUP MODAL */}
+      {subModal === 'local' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.menu.playLocal}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+        >
+          <div className="w-full max-w-[520px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+              <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
+                {t.menu.playLocal}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSubModal('none')}
+                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+              >
+                {t.menu.close}
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[#B8B2A6]">{t.setup.player1Name}</span>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={prefs.playerName}
+                    onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
+                    placeholder={GAME_BALANCE.defaultPlayerBadgeName}
+                    className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/45 rounded-[3px] font-display text-xs uppercase tracking-wider text-[#F4EFE6]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[#B8B2A6]">{t.setup.player2Name}</span>
+                  <input
+                    type="text"
+                    maxLength={16}
+                    value={localOpponentName}
+                    onChange={(e) => setLocalOpponentName(e.target.value)}
+                    placeholder={GAME_BALANCE.defaultSecondPlayerBadgeName}
+                    className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/45 rounded-[3px] font-display text-xs uppercase tracking-wider text-[#F4EFE6]"
+                  />
+                </label>
+              </div>
+
+              {renderCardModeSelector(true)}
+
+              <button
+                type="button"
+                onClick={handleLocalStart}
+                className="w-full py-3.5 min-h-[48px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.16em] rounded-[3px] cursor-pointer"
+              >
+                {t.setup.startMatch}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ONLINE P2P ROOM MODAL (Create Code + Invite Link OR Join by Code) */}
+      {subModal === 'p2p' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.p2p.title}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+        >
+          <div className="w-full max-w-[540px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+              <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
+                {t.p2p.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() => {
+                  onCancelP2P();
+                  setSubModal('none');
+                }}
+                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+              >
+                {t.menu.close}
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {/* Create vs Join Tabs */}
+              <div className="grid grid-cols-2 border border-[#D4AF37]/40 rounded-[3px] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setP2pTab('create')}
+                  className={`py-2.5 text-xs font-display font-bold uppercase tracking-wider cursor-pointer ${
+                    p2pTab === 'create'
+                      ? 'bg-[#D4AF37] text-[#08080A]'
+                      : 'bg-[#14131B] text-[#C8C2B6]'
+                  }`}
+                >
+                  {t.p2p.createTab}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setP2pTab('join')}
+                  className={`py-2.5 text-xs font-display font-bold uppercase tracking-wider cursor-pointer ${
+                    p2pTab === 'join'
+                      ? 'bg-[#D4AF37] text-[#08080A]'
+                      : 'bg-[#14131B] text-[#C8C2B6]'
+                  }`}
+                >
+                  {t.p2p.joinTab}
+                </button>
+              </div>
+
+              {p2pTab === 'create' && (
+                <div className="space-y-4">
+                  {renderCardModeSelector(false)}
+
+                  {p2pStatus === 'idle' || p2pStatus === 'error' || p2pStatus === 'closed' ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onHostP2PRoom({
+                          deckPlayMode,
+                          hostName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
+                          hostDeckIds: resolveDeckIds(whiteDeckChoice),
+                        })
+                      }
+                      className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"
+                    >
+                      {t.p2p.createButton}
+                    </button>
+                  ) : (
+                    <div className="p-4 bg-[#121118] border border-[#D4AF37]/50 rounded-[3px] space-y-3 text-center">
+                      <div className="text-[11px] uppercase tracking-widest text-[#B8B2A6]">
+                        {t.p2p.roomCodeLabel}
+                      </div>
+                      <div className="font-mono text-2xl font-bold tracking-[0.22em] text-[#F6DE8D]">
+                        {p2pRoomCode}
+                      </div>
+                      <p className="text-xs text-[#C8C2B6]">{t.p2p.waitingGuest}</p>
+                      <div className="flex gap-2 justify-center pt-1">
+                        <button
+                          type="button"
+                          onClick={handleCopyInvite}
+                          className="px-4 py-2 min-h-[40px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-xs font-bold uppercase tracking-wider rounded-[3px] cursor-pointer"
+                        >
+                          {copiedFlag ? t.p2p.copied : t.p2p.copyInvite}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onCancelP2P}
+                          className="px-4 py-2 min-h-[40px] border border-[#C23B3B]/60 bg-[#201012] text-xs text-[#F09A9A] rounded-[3px] cursor-pointer"
+                        >
+                          {t.hud.cancelTarget}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {p2pTab === 'join' && (
+                <div className="space-y-4">
+                  <label className="block space-y-1.5">
+                    <span className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
+                      {t.p2p.roomCodeLabel}
+                    </span>
+                    <input
+                      type="text"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder={t.p2p.joinPlaceholder}
+                      className="w-full px-3.5 py-2.5 min-h-[44px] bg-[#09090D] border border-[#D4AF37]/50 rounded-[3px] font-mono text-base tracking-[0.18em] uppercase text-[#F4EFE6]"
+                    />
+                  </label>
+
+                  {/* Guest deck choice (used when host picked Com Baralhos) */}
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[#B8B2A6]">{t.setup.chooseDeck}</span>
+                    <select
+                      value={whiteDeckChoice}
+                      onChange={(e) => setWhiteDeckChoice(e.target.value)}
+                      className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/40 rounded-[3px] text-xs text-[#F4EFE6]"
+                    >
+                      {allDeckOptions.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={p2pStatus === 'connecting'}
+                    onClick={() =>
+                      onJoinP2PRoom({
+                        roomCode: joinCodeInput,
+                        guestName: prefs.playerName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
+                        guestDeckIds: resolveDeckIds(whiteDeckChoice),
+                      })
+                    }
+                    className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] disabled:opacity-50 text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"
+                  >
+                    {p2pStatus === 'connecting' ? t.p2p.connecting : t.p2p.joinButton}
+                  </button>
+                </div>
+              )}
+
+              {p2pError && (
+                <div className="p-2.5 bg-[#241013] border border-[#C23B3B] rounded-[3px] text-xs text-[#F09A9A]">
+                  {t.p2p.connectionError} ({p2pError})
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#9E98A6] leading-relaxed">{t.p2p.syncNote}</p>
+            </div>
+          </div>
+        </div>
+      )}
+    </main>
+  );
+};

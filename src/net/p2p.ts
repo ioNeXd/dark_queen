@@ -1,0 +1,198 @@
+/**
+ * Static WebRTC P2P Room Manager for DARK QUEEN (zero backend required).
+ * Uses PeerJS public signaling for room handshake (DQ-XXXX), then syncs:
+ * - Room creation & invite link (?room=DQ-XXXX)
+ * - Match initialization handshake (seed, deckPlayMode, decks, both names & portraits)
+ * - Sequenced, idempotent GameActions so moves, cards, VFX, 7 scenes, and Gothic Rock
+ *   execute identically on both peers.
+ */
+
+import Peer, { type DataConnection } from 'peerjs';
+import type { DeckPlayMode, GameAction } from '../game/types';
+
+export type P2PStatus = 'idle' | 'creating' | 'waiting' | 'connecting' | 'connected' | 'error' | 'closed';
+
+export interface P2PMatchInitPayload {
+  seed: number;
+  deckPlayMode: DeckPlayMode;
+  whiteName: string;
+  blackName: string;
+  whiteCharacterId: string;
+  blackCharacterId: string;
+  whiteDeckIds: string[];
+  blackDeckIds: string[];
+}
+
+export type P2PMessage =
+  | { type: 'hello'; guestName: string; guestDeckIds: string[]; guestCharacterId: string }
+  | { type: 'match_init'; payload: P2PMatchInitPayload }
+  | { type: 'action'; seq: number; action: GameAction }
+  | { type: 'rematch_request'; payload: P2PMatchInitPayload };
+
+const PEER_PREFIX = 'darkqueen-tarot-';
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRoomCode(): string {
+  let code = 'DQ-';
+  for (let i = 0; i < 4; i += 1) {
+    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+export function normalizeRoomCode(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('DQ-')) return cleaned.slice(0, 7);
+  if (cleaned.startsWith('DQ') && cleaned.length >= 6) {
+    return `DQ-${cleaned.slice(2, 6)}`;
+  }
+  return `DQ-${cleaned.slice(0, 4)}`;
+}
+
+export function buildInviteUrl(roomCode: string): string {
+  if (typeof window === 'undefined') return `?room=${roomCode}`;
+  const url = new URL(window.location.href);
+  url.searchParams.set('room', roomCode);
+  url.searchParams.delete('autostart');
+  return url.toString();
+}
+
+export interface P2PCallbacks {
+  onStatus: (status: P2PStatus, detail?: string) => void;
+  onMessage: (msg: P2PMessage) => void;
+}
+
+export class P2PRoomManager {
+  private peer: Peer | null = null;
+  private conn: DataConnection | null = null;
+  private callbacks: P2PCallbacks | null = null;
+  private lastReceivedSeq = -1;
+  public roomCode = '';
+  public role: 'host' | 'guest' | null = null;
+
+  public hostRoom(callbacks: P2PCallbacks, preferredCode?: string): string {
+    this.disconnect();
+    this.callbacks = callbacks;
+    this.role = 'host';
+    this.roomCode = preferredCode ? normalizeRoomCode(preferredCode) : generateRoomCode();
+    this.lastReceivedSeq = -1;
+
+    callbacks.onStatus('creating');
+    const peerId = `${PEER_PREFIX}${this.roomCode}`;
+    const peer = new Peer(peerId, { debug: 0 });
+    this.peer = peer;
+
+    peer.on('open', () => {
+      callbacks.onStatus('waiting', this.roomCode);
+    });
+
+    peer.on('connection', (connection) => {
+      if (this.conn && this.conn.open) {
+        connection.close();
+        return;
+      }
+      this.attachConnection(connection);
+    });
+
+    peer.on('error', (err) => {
+      callbacks.onStatus('error', err?.message || 'Peer error');
+    });
+
+    peer.on('disconnected', () => {
+      if (this.conn?.open) return;
+      callbacks.onStatus('closed');
+    });
+
+    return this.roomCode;
+  }
+
+  public joinRoom(roomCodeInput: string, callbacks: P2PCallbacks, helloPayload: Omit<Extract<P2PMessage, { type: 'hello' }>, 'type'>): void {
+    this.disconnect();
+    this.callbacks = callbacks;
+    this.role = 'guest';
+    this.roomCode = normalizeRoomCode(roomCodeInput);
+    this.lastReceivedSeq = -1;
+
+    if (!this.roomCode || this.roomCode.length < 7) {
+      callbacks.onStatus('error', 'INVALID_CODE');
+      return;
+    }
+
+    callbacks.onStatus('connecting', this.roomCode);
+    const peer = new Peer({ debug: 0 });
+    this.peer = peer;
+
+    peer.on('open', () => {
+      const targetId = `${PEER_PREFIX}${this.roomCode}`;
+      const connection = peer.connect(targetId, { reliable: true });
+      this.attachConnection(connection, () => {
+        this.send({ type: 'hello', ...helloPayload });
+      });
+    });
+
+    peer.on('error', (err) => {
+      callbacks.onStatus('error', err?.message || 'Peer error');
+    });
+  }
+
+  private attachConnection(connection: DataConnection, onOpenExtra?: () => void): void {
+    this.conn = connection;
+
+    connection.on('open', () => {
+      this.callbacks?.onStatus('connected', this.roomCode);
+      onOpenExtra?.();
+    });
+
+    connection.on('data', (raw) => {
+      const msg = raw as P2PMessage;
+      if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
+      if (msg.type === 'action') {
+        if (msg.seq <= this.lastReceivedSeq) return; // Idempotency guard
+        this.lastReceivedSeq = msg.seq;
+      }
+      this.callbacks?.onMessage(msg);
+    });
+
+    connection.on('close', () => {
+      this.callbacks?.onStatus('closed');
+    });
+
+    connection.on('error', (err) => {
+      this.callbacks?.onStatus('error', err?.message || 'Connection error');
+    });
+  }
+
+  public send(msg: P2PMessage): boolean {
+    if (!this.conn || !this.conn.open) return false;
+    this.conn.send(msg);
+    return true;
+  }
+
+  public sendAction(seq: number, action: GameAction): boolean {
+    return this.send({ type: 'action', seq, action });
+  }
+
+  public resetSeq(): void {
+    this.lastReceivedSeq = -1;
+  }
+
+  public disconnect(): void {
+    try {
+      this.conn?.close();
+    } catch {
+      /* noop */
+    }
+    try {
+      this.peer?.destroy();
+    } catch {
+      /* noop */
+    }
+    this.conn = null;
+    this.peer = null;
+    this.role = null;
+    this.lastReceivedSeq = -1;
+  }
+}
+
+export const p2pManager = new P2PRoomManager();
