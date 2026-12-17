@@ -1,30 +1,26 @@
 /**
  * Dedicated Title Screen & Match/P2P Lobby for DARK QUEEN.
- * - Full-bleed Gothic Woodcut key art backdrop with seamless obsidian edge scrim
- * - Official Title: DARK QUEEN (no parenthetical subtitle)
- * - Player Chest Badge Name input (Tarot placeholder: NOCTIS)
- * - 6 complete menu destinations:
- *   1) Play vs Bot (3 difficulties + Random 52 vs Deck mode)
- *   2) Play Local 2P (both badge names + Random 52 vs Deck mode)
- *   3) Online P2P Room (Create DQ-XXXX code + copyable invite link, or Join by code)
- *   4) 52-Card Catalog & Custom Deckbuilder
- *   5) Tutorial
- *   6) Settings
+ * Crafted to match the exact Gothic Obsidian & Engraved-Brass Altar aesthetic of the in-game tabletop:
+ * - Single-viewport zero-scroll composition with cathedral arch silhouettes & woodcut cross-hatching
+ * - Full-bleed Gothic Woodcut Dark Queen key art centerpiece on the right
+ * - Carved Obsidian Command Altar with 4-corner ornamental brass brackets & inner gold hairline on the left
+ * - Live fanned 4-Timing Tarot Showcase on the lower-right showing the 4 card aura colors
+ *   (Instantânea Amarelo, Ritual Vermelho, Vigília Azul, Presságio Laranja Fúnebre)
  */
 
 import React, { useMemo, useState } from 'react';
 import { GAME_BALANCE } from '../config/balance';
-import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
+import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
 import { TITLE_KEY_ART_URL } from '../data/scenes';
 import { getDict, pickText, SUPPORTED_LOCALES } from '../i18n';
-import { buildInviteUrl, type P2PStatus } from '../net/p2p';
+import type { P2PStatus } from '../net/p2p';
 import type {
   BotDifficulty,
   CustomDeck,
   DeckPlayMode,
-  Locale,
   UserPreferences,
 } from '../game/types';
+import { TarotCardView } from './TarotCardView';
 import { DarkQueenCrownLogo } from './WoodcutArt';
 
 export interface StartMatchConfig {
@@ -50,11 +46,13 @@ interface MainMenuProps {
     deckPlayMode: DeckPlayMode;
     hostName: string;
     hostDeckIds: string[];
+    hostDeckName: string;
   }) => void;
   onJoinP2PRoom: (opts: {
     roomCode: string;
     guestName: string;
     guestDeckIds: string[];
+    guestDeckName: string;
   }) => void;
   onCancelP2P: () => void;
   onOpenCatalog: () => void;
@@ -62,12 +60,18 @@ interface MainMenuProps {
   onOpenSettings: () => void;
 }
 
+const SHOWCASE_CARD_IDS = [
+  'sovereign_crown_war',         // Instantânea (Amarelo)
+  'empress_crypt_call',          // Ritual (Vermelho)
+  'hierophant_candle_sanctuary', // Vigília (Azul)
+  'tower_belfry_collapse',       // Presságio (Laranja Fúnebre)
+] as const;
+
 export const MainMenu: React.FC<MainMenuProps> = ({
   prefs,
   customDecks,
   initialRoomCode,
   p2pStatus,
-  p2pRoomCode,
   p2pError,
   onUpdatePrefs,
   onStartMatch,
@@ -95,7 +99,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   // P2P Lobby state
   const [p2pTab, setP2pTab] = useState<'create' | 'join'>(initialRoomCode ? 'join' : 'create');
   const [joinCodeInput, setJoinCodeInput] = useState<string>(initialRoomCode);
-  const [copiedFlag, setCopiedFlag] = useState<boolean>(false);
+
+  const showcaseCards = useMemo(
+    () => SHOWCASE_CARD_IDS.map((id) => getCardById(id)).filter((c): c is NonNullable<typeof c> => Boolean(c)),
+    [],
+  );
 
   const allDeckOptions = useMemo(() => {
     const presets = CLASS_DECK_PRESETS.map((p) => ({
@@ -118,16 +126,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     return allDeckOptions.find((d) => d.id === choiceId)?.cardIds ?? [...ALL_52_CARD_IDS];
   };
 
-  const handleCopyInvite = async () => {
-    if (!p2pRoomCode) return;
-    const url = buildInviteUrl(p2pRoomCode);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedFlag(true);
-      window.setTimeout(() => setCopiedFlag(false), 2000);
-    } catch {
-      /* fallback ignored in restricted contexts */
-    }
+  const resolveDeckLabel = (choiceId: string): string => {
+    if (deckPlayMode === 'random_all') return t.setup.modeRandomAll;
+    return allDeckOptions.find((d) => d.id === choiceId)?.label ?? t.setup.modeRandomAll;
   };
 
   const handleQuickBotStart = () => {
@@ -136,7 +137,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       difficulty,
       deckPlayMode,
       whiteName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
-      blackName: '', // Engine assigns random Tarot character name (MALAKOR, VESPERA, CORVUS, SOLARIS)
+      blackName: '',
       whiteDeckIds: resolveDeckIds(whiteDeckChoice),
       blackDeckIds: resolveDeckIds(blackDeckChoice),
     });
@@ -153,6 +154,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       blackDeckIds: resolveDeckIds(blackDeckChoice),
     });
   };
+
+  const renderCornerBrackets = () => (
+    <>
+      <span className="pointer-events-none absolute top-1 left-1 w-3 h-3 border-t-2 border-l-2 border-[#E8C96B]" />
+      <span className="pointer-events-none absolute top-1 right-1 w-3 h-3 border-t-2 border-r-2 border-[#E8C96B]" />
+      <span className="pointer-events-none absolute bottom-1 left-1 w-3 h-3 border-b-2 border-l-2 border-[#E8C96B]" />
+      <span className="pointer-events-none absolute bottom-1 right-1 w-3 h-3 border-b-2 border-r-2 border-[#E8C96B]" />
+    </>
+  );
 
   const renderCardModeSelector = (showSecondDeck: boolean) => (
     <div className="space-y-2.5">
@@ -229,143 +239,208 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   );
 
   return (
-    <main className="relative min-h-[100dvh] w-full overflow-hidden bg-[#08080A] flex flex-col justify-between">
-      {/* Full-bleed Woodcut Title Key Art Backdrop (scaled slightly to crop outer margin seamlessly) */}
+    <main className="relative h-[100dvh] max-h-[100dvh] w-full overflow-hidden bg-[#08080A] flex flex-col justify-between">
+      {/* Full-bleed 4K Cinematic Dark Queen Key Art */}
       <div className="fixed inset-0 z-0 overflow-hidden pointer-events-none" aria-hidden="true">
         <img
           src={TITLE_KEY_ART_URL}
           alt=""
-          className="w-full h-full object-cover object-[72%_center] scale-[1.07] opacity-80"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover object-[66%_26%] opacity-100"
         />
-        {/* Deep obsidian left-to-right & vignette scrim for crisp WCAG AA readability */}
+
+        {/* Balanced left-side readability scrim that leaves the Dark Queen, eclipse & floating chess pieces crisp and vibrant */}
         <div
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(90deg, rgba(8,8,10,0.96) 0%, rgba(8,8,10,0.88) 42%, rgba(8,8,10,0.45) 75%, rgba(8,8,10,0.78) 100%)',
+              'linear-gradient(90deg, rgba(7,7,10,0.88) 0%, rgba(7,7,10,0.62) 28%, rgba(7,7,10,0.14) 52%, rgba(7,7,10,0.04) 80%, rgba(7,7,10,0.34) 100%)',
           }}
         />
+        {/* Subtle top/bottom cinematic letterbox vignette */}
         <div
           className="absolute inset-0"
           style={{
             background:
-              'radial-gradient(ellipse at 68% 45%, transparent 32%, rgba(8,8,10,0.9) 100%)',
+              'linear-gradient(180deg, rgba(7,7,10,0.52) 0%, transparent 14%, transparent 78%, rgba(7,7,10,0.78) 100%)',
           }}
         />
       </div>
 
-      {/* Top minimal utility strip: Language Switch only (no website navbar bloat) */}
-      <header className="relative z-20 flex items-center justify-end px-5 py-4">
-        <div className="flex items-center border border-[#D4AF37]/40 bg-[#0D0D12]/90 rounded-[3px] overflow-hidden">
-          {SUPPORTED_LOCALES.map((loc) => (
-            <button
-              key={loc.code}
-              type="button"
-              onClick={() => onUpdatePrefs({ ...prefs, locale: loc.code })}
-              className={`px-3 py-1.5 min-h-[36px] text-xs font-semibold tracking-wider cursor-pointer transition-colors ${
-                prefs.locale === loc.code
-                  ? 'bg-[#D4AF37] text-[#08080A]'
-                  : 'text-[#C8C2B6] hover:text-[#F4EFE6]'
-              }`}
-            >
-              {loc.code === 'pt-BR' ? 'PT-BR' : 'EN'}
-            </button>
-          ))}
+      {/* Matching In-Game Single-Row Top Strip */}
+      <header className="relative z-20 flex items-center justify-between px-4 sm:px-6 py-2 bg-[#08080A]/86 border-b border-[#D4AF37]/25">
+        <div className="flex items-center gap-2">
+          <DarkQueenCrownLogo className="w-6 h-6 shrink-0" />
+          <span className="font-display text-xs sm:text-sm font-bold tracking-[0.16em] text-[#E8C96B] uppercase">
+            {t.appName}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdatePrefs({ ...prefs, audio: { ...prefs.audio, muted: !prefs.audio.muted } })
+            }
+            aria-label={t.settings.muteAll}
+            className="px-2.5 py-1 min-h-[34px] bg-[#14131B] hover:bg-[#1E1C28] border border-[#D4AF37]/35 text-xs text-[#F4EFE6] rounded-[3px] cursor-pointer"
+          >
+            {prefs.audio.muted ? '✕' : '♪'}
+          </button>
+
+          <div className="flex items-center border border-[#D4AF37]/40 bg-[#121118]/92 rounded-[3px] overflow-hidden">
+            {SUPPORTED_LOCALES.map((loc) => (
+              <button
+                key={loc.code}
+                type="button"
+                onClick={() => onUpdatePrefs({ ...prefs, locale: loc.code })}
+                className={`px-2.5 py-1 min-h-[34px] text-[11px] font-display font-bold tracking-wider cursor-pointer transition-colors ${
+                  prefs.locale === loc.code
+                    ? 'bg-[#D4AF37] text-[#08080A]'
+                    : 'text-[#C8C2B6] hover:text-[#F4EFE6]'
+                }`}
+              >
+                {loc.code === 'pt-BR' ? 'PT-BR' : 'EN'}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
-      {/* Main Left-Aligned Gothic Title & Menu Column */}
-      <div className="relative z-20 flex-1 flex items-center px-6 sm:px-12 lg:px-20 py-4">
-        <div className="w-full max-w-[440px] space-y-6">
-          {/* Crown Emblem + Official Title: DARK QUEEN */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-3.5">
-              <DarkQueenCrownLogo className="w-14 h-14 shrink-0" />
-              <div>
-                <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-[0.14em] text-[#F4EFE6] leading-none">
-                  {t.appName}
-                </h1>
-                <div className="h-[1px] w-full mt-2 bg-gradient-to-r from-[#D4AF37] via-[#D4AF37]/50 to-transparent" />
+      {/* Center Stage: Left Carved Obsidian Command Altar + Right Gothic Tarot Showcase */}
+      <div className="relative z-20 flex-1 flex items-center justify-between px-4 sm:px-10 lg:px-14 max-w-[1400px] w-full mx-auto gap-8 min-h-0">
+        {/* Left Carved Obsidian & Brass Altar Card (matching OpponentStage & Chessboard framing) */}
+        <section className="relative w-full max-w-[448px] p-5 sm:p-6 rounded-[6px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#16141E]/95 via-[#0F0E15]/96 to-[#09080D]/96 shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_40px_rgba(212,175,55,0.08)]">
+          {/* Inner engraved brass trim line */}
+          <div className="pointer-events-none absolute inset-[5px] border border-[#D4AF37]/20 rounded-[3px]" />
+          {renderCornerBrackets()}
+
+          <div className="relative z-10 space-y-4">
+            {/* Crown Emblem + Official Title: DARK QUEEN */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-3.5">
+                <div className="p-1.5 rounded-[4px] border border-[#D4AF37]/50 bg-[#0B0A0F] shadow-[inset_0_0_16px_rgba(212,175,55,0.16)]">
+                  <DarkQueenCrownLogo className="w-11 h-11 shrink-0" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[0.14em] text-[#F4EFE6] leading-none">
+                    {t.appName}
+                  </h1>
+                  <div className="flex items-center gap-2 mt-2">
+                    <div className="h-[1px] flex-1 bg-gradient-to-r from-[#D4AF37] via-[#D4AF37]/45 to-transparent" />
+                    <span className="text-[10px] text-[#E8C96B]" aria-hidden="true">◆</span>
+                  </div>
+                </div>
               </div>
+              <p className="text-xs sm:text-[13px] text-[#C8C2B6] leading-relaxed">{t.tagline}</p>
             </div>
-            <p className="text-sm text-[#C8C2B6] leading-relaxed">{t.tagline}</p>
+
+            {/* Player Chest Badge Nameplate Input (styled like in-game NOCTIS plaque) */}
+            <label className="block space-y-1">
+              <span className="block text-[10px] font-display uppercase tracking-[0.18em] text-[#E8C96B]">
+                {t.menu.badgeLabel}
+              </span>
+              <div className="relative">
+                <input
+                  type="text"
+                  maxLength={16}
+                  value={prefs.playerName}
+                  onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
+                  placeholder={GAME_BALANCE.defaultPlayerBadgeName}
+                  className="w-full px-3.5 py-2 min-h-[42px] bg-[#09080D] border border-[#D4AF37]/55 focus:border-[#F6DE8D] rounded-[3px] font-display text-sm font-bold tracking-[0.18em] uppercase text-[#F6DE8D] placeholder-[#6E6976] focus:outline-none shadow-[inset_0_2px_10px_rgba(0,0,0,0.8)]"
+                />
+              </div>
+            </label>
+
+            {/* Primary Play Modes */}
+            <nav aria-label="Menu Principal" className="space-y-2">
+              <button
+                type="button"
+                data-start="true"
+                onClick={() => setSubModal('bot')}
+                className="group w-full flex items-center justify-between px-4 py-3 min-h-[48px] bg-gradient-to-r from-[#D4AF37] via-[#E5C45F] to-[#D4AF37] hover:brightness-110 text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] border border-[#FFF0B3]/70 shadow-[0_8px_26px_rgba(212,175,55,0.3)] transition-all cursor-pointer"
+              >
+                <span>♟ {t.menu.playBot}</span>
+                <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubModal('local')}
+                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+              >
+                <span>⚔ {t.menu.playLocal}</span>
+                <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-p2p-btn"
+                onClick={() => setSubModal('p2p')}
+                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+              >
+                <span>✦ {t.menu.onlineRoom}</span>
+                <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+              </button>
+
+              {/* Secondary Utilities: Catalog, Tutorial, Settings */}
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#D4AF37]/20">
+                <button
+                  type="button"
+                  onClick={onOpenCatalog}
+                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                >
+                  {t.menu.catalog}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenTutorial}
+                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                >
+                  {t.menu.tutorial}
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                >
+                  {t.menu.settings}
+                </button>
+              </div>
+            </nav>
           </div>
+        </section>
 
-          {/* Player Chest Badge Name Input (Tarot universe placeholder: NOCTIS) */}
-          <label className="block space-y-1.5">
-            <span className="block text-[11px] font-display uppercase tracking-[0.16em] text-[#E8C96B]">
-              {t.menu.badgeLabel}
-            </span>
-            <input
-              type="text"
-              maxLength={16}
-              value={prefs.playerName}
-              onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
-              placeholder={GAME_BALANCE.defaultPlayerBadgeName}
-              className="w-full px-3.5 py-2.5 min-h-[44px] bg-[#0D0D12]/92 border border-[#D4AF37]/55 focus:border-[#E8C96B] rounded-[3px] font-display text-sm tracking-[0.14em] uppercase text-[#F4EFE6] placeholder-[#7B7682] focus:outline-none"
-            />
-          </label>
-
-          {/* Primary Play Modes */}
-          <nav aria-label="Menu Principal" className="space-y-2.5">
-            <button
-              type="button"
-              data-start="true"
-              onClick={() => setSubModal('bot')}
-              className="w-full flex items-center justify-between px-5 py-3.5 min-h-[52px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] shadow-[0_8px_28px_rgba(212,175,55,0.28)] transition-all cursor-pointer"
-            >
-              <span>♟ {t.menu.playBot}</span>
-              <span aria-hidden="true">→</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubModal('local')}
-              className="w-full flex items-center justify-between px-5 py-3 min-h-[48px] bg-[#121219]/92 hover:bg-[#1B1A24] border border-[#D4AF37]/55 text-[#F4EFE6] font-display text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
-            >
-              <span>⚔ {t.menu.playLocal}</span>
-              <span className="text-[#D4AF37]" aria-hidden="true">→</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubModal('p2p')}
-              className="w-full flex items-center justify-between px-5 py-3 min-h-[48px] bg-[#121219]/92 hover:bg-[#1B1A24] border border-[#D4AF37]/55 text-[#F4EFE6] font-display text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
-            >
-              <span>✦ {t.menu.onlineRoom}</span>
-              <span className="text-[#D4AF37]" aria-hidden="true">→</span>
-            </button>
-
-            {/* Secondary Utilities: Catalog, Tutorial, Settings */}
-            <div className="grid grid-cols-3 gap-2 pt-1.5">
-              <button
-                type="button"
-                onClick={onOpenCatalog}
-                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
-              >
-                {t.menu.catalog}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenTutorial}
-                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
-              >
-                {t.menu.tutorial}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="px-2.5 py-2.5 min-h-[44px] bg-[#0E0E14]/92 hover:bg-[#1A1924] border border-[#D4AF37]/35 hover:border-[#D4AF37]/70 text-[#DED8CC] hover:text-[#F6DE8D] text-xs font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
-              >
-                {t.menu.settings}
-              </button>
-            </div>
-          </nav>
-        </div>
+        {/* Right Atmospheric 4-Aura Tarot Arcana Fan Showcase (Desktop lg+) */}
+        <aside
+          aria-hidden="true"
+          className="hidden lg:flex flex-col items-end justify-end self-end pb-4 pr-2 select-none"
+        >
+          <div className="flex items-end -space-x-3">
+            {showcaseCards.map((card, i) => {
+              const rotations = ['-rotate-6', '-rotate-2', 'rotate-2', 'rotate-6'];
+              const offsets = ['translate-y-2', '', '', 'translate-y-2'];
+              return (
+                <div
+                  key={card.id}
+                  className={`${rotations[i]} ${offsets[i]} transition-transform duration-200 hover:rotate-0 hover:-translate-y-3 hover:z-30`}
+                >
+                  <TarotCardView card={card} locale={prefs.locale} handMinimal playable />
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-3 flex items-center gap-3 px-3 py-1 bg-[#0A090F]/85 border border-[#D4AF37]/30 rounded-[3px] text-[10px] font-display uppercase tracking-wider">
+            <span className="text-[#F6DE8D]">◆ {t.timing.instant}</span>
+            <span className="text-[#F87171]">◆ {t.timing.ritual}</span>
+            <span className="text-[#7CC6FE]">◆ {t.timing.vigil}</span>
+            <span className="text-[#FB923C]">◆ {t.timing.omen}</span>
+          </div>
+        </aside>
       </div>
 
-      {/* Subtle bottom breathing spacer */}
-      <div className="relative z-10 h-6" />
+      {/* Minimal Bottom Rim */}
+      <div className="relative z-10 h-3" />
 
       {/* BOT SETUP MODAL */}
       {subModal === 'bot' && (
@@ -375,7 +450,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           aria-label={t.menu.playBot}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
         >
-          <div className="w-full max-w-[520px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div className="relative w-full max-w-[520px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            {renderCornerBrackets()}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.menu.playBot}
@@ -436,7 +512,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           aria-label={t.menu.playLocal}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
         >
-          <div className="w-full max-w-[520px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div className="relative w-full max-w-[520px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            {renderCornerBrackets()}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.menu.playLocal}
@@ -490,7 +567,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </div>
       )}
 
-      {/* ONLINE P2P ROOM MODAL (Create Code + Invite Link OR Join by Code) */}
+      {/* ONLINE P2P ROOM MODAL (Create Waiting Room OR Join by Code) */}
       {subModal === 'p2p' && (
         <div
           role="dialog"
@@ -498,7 +575,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           aria-label={t.p2p.title}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
         >
-          <div className="w-full max-w-[540px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div className="relative w-full max-w-[540px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+            {renderCornerBrackets()}
             <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.p2p.title}
@@ -546,47 +624,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <div className="space-y-4">
                   {renderCardModeSelector(false)}
 
-                  {p2pStatus === 'idle' || p2pStatus === 'error' || p2pStatus === 'closed' ? (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onHostP2PRoom({
-                          deckPlayMode,
-                          hostName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
-                          hostDeckIds: resolveDeckIds(whiteDeckChoice),
-                        })
-                      }
-                      className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"
-                    >
-                      {t.p2p.createButton}
-                    </button>
-                  ) : (
-                    <div className="p-4 bg-[#121118] border border-[#D4AF37]/50 rounded-[3px] space-y-3 text-center">
-                      <div className="text-[11px] uppercase tracking-widest text-[#B8B2A6]">
-                        {t.p2p.roomCodeLabel}
-                      </div>
-                      <div className="font-mono text-2xl font-bold tracking-[0.22em] text-[#F6DE8D]">
-                        {p2pRoomCode}
-                      </div>
-                      <p className="text-xs text-[#C8C2B6]">{t.p2p.waitingGuest}</p>
-                      <div className="flex gap-2 justify-center pt-1">
-                        <button
-                          type="button"
-                          onClick={handleCopyInvite}
-                          className="px-4 py-2 min-h-[40px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-xs font-bold uppercase tracking-wider rounded-[3px] cursor-pointer"
-                        >
-                          {copiedFlag ? t.p2p.copied : t.p2p.copyInvite}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={onCancelP2P}
-                          className="px-4 py-2 min-h-[40px] border border-[#C23B3B]/60 bg-[#201012] text-xs text-[#F09A9A] rounded-[3px] cursor-pointer"
-                        >
-                          {t.hud.cancelTarget}
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    data-testid="create-room-submit"
+                    onClick={() =>
+                      onHostP2PRoom({
+                        deckPlayMode,
+                        hostName: prefs.playerName.trim() || GAME_BALANCE.defaultPlayerBadgeName,
+                        hostDeckIds: resolveDeckIds(whiteDeckChoice),
+                        hostDeckName: resolveDeckLabel(whiteDeckChoice),
+                      })
+                    }
+                    className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"
+                  >
+                    {t.p2p.createButton}
+                  </button>
                 </div>
               )}
 
@@ -598,6 +650,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     </span>
                     <input
                       type="text"
+                      data-testid="join-room-input"
                       value={joinCodeInput}
                       onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                       placeholder={t.p2p.joinPlaceholder}
@@ -623,12 +676,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
                   <button
                     type="button"
+                    data-testid="join-room-submit"
                     disabled={p2pStatus === 'connecting'}
                     onClick={() =>
                       onJoinP2PRoom({
                         roomCode: joinCodeInput,
                         guestName: prefs.playerName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
                         guestDeckIds: resolveDeckIds(whiteDeckChoice),
+                        guestDeckName:
+                          allDeckOptions.find((d) => d.id === whiteDeckChoice)?.label ??
+                          t.setup.modeRandomAll,
                       })
                     }
                     className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] disabled:opacity-50 text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"

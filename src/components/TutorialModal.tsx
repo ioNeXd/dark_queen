@@ -103,8 +103,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ locale, onClose })
                 </div>
                 <div className="text-[#C8C2B6] mt-0.5">
                   {locale === 'pt-BR'
-                    ? 'Xeque-Mate vence na hora (ou zerar 30 PV).'
-                    : 'Checkmate wins immediately (or draining 30 HP).'}
+                    ? 'Xeque-Mate vence na hora (ou zerar 45 PV).'
+                    : 'Checkmate wins immediately (or draining 45 HP).'}
                 </div>
               </div>
               <div className="p-2.5 bg-[#201013] border border-[#C23B3B]/60 rounded-[3px]">

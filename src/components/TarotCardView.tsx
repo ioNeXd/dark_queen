@@ -1,8 +1,13 @@
 /**
  * Collector-Grade Woodcut Gothic Tarot Card Component for DARK QUEEN.
- * - `handMinimal`: Used in the player's hand — displays ONLY the full-bleed Gothic
- *   woodcut artwork, sculpted corner Mana Cost, and card name (no numbers, no slot index,
- *   no description text; full details appear cleanly on hover via CardHoverInspector).
+ * Distinct per-timing signature auras:
+ * - Instantânea (instant): Golden-yellow glow
+ * - Ritual (ritual): Crimson blood-red glow
+ * - Vigília (vigil): Spectral sapphire blue glow & blue accents
+ * - Presságio (omen): Dark burnt-orange funerary death-ember glow
+ *
+ * - `handMinimal`: Used in the player's hand — displays ONLY full-bleed woodcut artwork,
+ *   sculpted corner Mana Cost, and card name (full details appear on hover via CardHoverInspector).
  * - Default (Catalog / Inspector): Displays full artwork, cost, name, timing, and effect text.
  */
 
@@ -23,29 +28,83 @@ interface TarotCardViewProps {
   ariaLabel?: string;
 }
 
-const TIMING_FRAME: Record<
+export const TIMING_AURA: Record<
   CardDefinition['timing'],
-  { border: string; text: string; topGlow: string }
+  {
+    borderPlayable: string;
+    borderMuted: string;
+    borderSelected: string;
+    innerHairline: string;
+    costGem: string;
+    text: string;
+    topGlow: string;
+    mutedShadow: string;
+    ambientShadow: string;
+    hoverShadow: string;
+    selectedShadow: string;
+    edgeSheen: string;
+  }
 > = {
+  // Amarelo dourado
   instant: {
-    border: 'border-[#D4AF37]/70',
+    borderPlayable: 'border-[#E8C96B]/95 hover:border-[#FFE89C]',
+    borderMuted: 'border-[#C4A446]/75',
+    borderSelected: 'border-[#FFF0B3] ring-2 ring-[#F6DE8D]',
+    innerHairline: 'border-[#F6DE8D]/45',
+    costGem: 'border-[#E8C96B]/95 text-[#F6DE8D]',
     text: 'text-[#F6DE8D]',
-    topGlow: 'from-[#D4AF37]/20',
+    topGlow: 'from-[#E8C96B]/30',
+    mutedShadow: 'shadow-[0_8px_18px_rgba(0,0,0,0.84),0_0_11px_rgba(232,201,107,0.28)]',
+    ambientShadow: 'shadow-[0_10px_24px_rgba(0,0,0,0.84),0_0_17px_rgba(232,201,107,0.44)]',
+    hoverShadow: 'hover:shadow-[0_16px_32px_rgba(0,0,0,0.92),0_0_26px_rgba(246,222,141,0.65)]',
+    selectedShadow: 'shadow-[0_16px_36px_rgba(0,0,0,0.94),0_0_32px_rgba(246,222,141,0.78)]',
+    edgeSheen: 'radial-gradient(ellipse at 50% 0%, rgba(246,222,141,0.28) 0%, transparent 65%)',
   },
+  // Vermelho carmesim
   ritual: {
-    border: 'border-[#C23B3B]/75',
-    text: 'text-[#F29C9C]',
-    topGlow: 'from-[#C23B3B]/25',
+    borderPlayable: 'border-[#E04848]/95 hover:border-[#FF7575]',
+    borderMuted: 'border-[#B83232]/75',
+    borderSelected: 'border-[#FF8A8A] ring-2 ring-[#EF4444]',
+    innerHairline: 'border-[#EF5350]/48',
+    costGem: 'border-[#E05252]/95 text-[#FFB8B8]',
+    text: 'text-[#F87171]',
+    topGlow: 'from-[#DC2626]/34',
+    mutedShadow: 'shadow-[0_8px_18px_rgba(0,0,0,0.84),0_0_12px_rgba(220,58,58,0.32)]',
+    ambientShadow: 'shadow-[0_10px_24px_rgba(0,0,0,0.84),0_0_18px_rgba(220,58,58,0.5)]',
+    hoverShadow: 'hover:shadow-[0_16px_32px_rgba(0,0,0,0.92),0_0_28px_rgba(239,68,68,0.72)]',
+    selectedShadow: 'shadow-[0_16px_36px_rgba(0,0,0,0.94),0_0_34px_rgba(239,68,68,0.84)]',
+    edgeSheen: 'radial-gradient(ellipse at 50% 0%, rgba(239,68,68,0.3) 0%, transparent 65%)',
   },
+  // Azul espectral (Vigília azul)
   vigil: {
-    border: 'border-[#E8C96B]/80',
-    text: 'text-[#FFE48F]',
-    topGlow: 'from-[#E8C96B]/22',
+    borderPlayable: 'border-[#56B4F5]/95 hover:border-[#93D5FF]',
+    borderMuted: 'border-[#3B8CC4]/78',
+    borderSelected: 'border-[#A5DCFF] ring-2 ring-[#56B4F5]',
+    innerHairline: 'border-[#60B5F5]/48',
+    costGem: 'border-[#56B4F5]/95 text-[#BAE6FD]',
+    text: 'text-[#7CC6FE]',
+    topGlow: 'from-[#0284C7]/36',
+    mutedShadow: 'shadow-[0_8px_18px_rgba(0,0,0,0.84),0_0_12px_rgba(78,168,222,0.35)]',
+    ambientShadow: 'shadow-[0_10px_24px_rgba(0,0,0,0.84),0_0_19px_rgba(78,168,222,0.54)]',
+    hoverShadow: 'hover:shadow-[0_16px_32px_rgba(0,0,0,0.92),0_0_30px_rgba(96,181,245,0.76)]',
+    selectedShadow: 'shadow-[0_16px_36px_rgba(0,0,0,0.94),0_0_34px_rgba(96,181,245,0.86)]',
+    edgeSheen: 'radial-gradient(ellipse at 50% 0%, rgba(56,189,248,0.34) 0%, transparent 65%)',
   },
+  // Laranja-escuro fúnebre / brasa de morte (Presságio)
   omen: {
-    border: 'border-[#D46A6A]/80',
-    text: 'text-[#F5B0B0]',
-    topGlow: 'from-[#C23B3B]/28',
+    borderPlayable: 'border-[#D95D1E]/95 hover:border-[#FB923C]',
+    borderMuted: 'border-[#A34214]/80',
+    borderSelected: 'border-[#FB923C] ring-2 ring-[#EA580C]',
+    innerHairline: 'border-[#D95D24]/50',
+    costGem: 'border-[#D95D24]/95 text-[#FDBA74]',
+    text: 'text-[#FB923C]',
+    topGlow: 'from-[#9A3412]/48',
+    mutedShadow: 'shadow-[0_10px_22px_rgba(0,0,0,0.95),0_0_12px_rgba(204,76,18,0.36)]',
+    ambientShadow: 'shadow-[0_12px_28px_rgba(0,0,0,0.96),0_0_20px_rgba(217,88,22,0.56)]',
+    hoverShadow: 'hover:shadow-[0_18px_36px_rgba(0,0,0,0.98),0_0_30px_rgba(234,88,12,0.74)]',
+    selectedShadow: 'shadow-[0_18px_38px_rgba(0,0,0,0.98),0_0_34px_rgba(249,115,22,0.84)]',
+    edgeSheen:
+      'radial-gradient(ellipse at 50% 0%, rgba(217,91,20,0.36) 0%, rgba(12,5,3,0.42) 55%, transparent 82%)',
   },
 };
 
@@ -61,7 +120,7 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
   ariaLabel,
 }) => {
   const t = getDict(locale);
-  const style = TIMING_FRAME[card.timing];
+  const aura = TIMING_AURA[card.timing];
   const plate = getCardArtPlate(card);
   const timingLabel = t.timing[card.timing];
   const cardName = pickText(card.name, locale);
@@ -80,22 +139,25 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         onFocus={() => onHoverCard?.(card)}
         onBlur={() => onHoverCard?.(null)}
         data-card-id={card.id}
+        data-card-timing={card.timing}
         data-card-playable={playable ? 'true' : 'false'}
         aria-label={ariaLabel ?? `${cardName} — ${card.cost} Mana — ${timingLabel}. ${cardDesc}`}
         className={[
           'group relative flex flex-col shrink-0 text-left select-none rounded-[5px] border transition-all duration-150 overflow-hidden',
           'w-[82px] h-[112px] sm:w-[94px] sm:h-[124px] lg:w-[100px] lg:h-[130px]',
-          'bg-[#0B0A0F] text-[#F4EFE6] shadow-[0_10px_24px_rgba(0,0,0,0.82)]',
+          'bg-[#0B0A0F] text-[#F4EFE6]',
           selected
-            ? 'border-[#FFE28A] ring-2 ring-[#E8C96B] -translate-y-3 z-30 shadow-[0_16px_34px_rgba(0,0,0,0.92),0_0_24px_rgba(212,175,55,0.45)]'
+            ? `${aura.borderSelected} ${aura.selectedShadow} -translate-y-3 z-30`
             : playable
-              ? `${style.border} hover:border-[#F6DE8D] hover:-translate-y-2.5 hover:z-20 hover:shadow-[0_16px_32px_rgba(0,0,0,0.9),0_0_18px_rgba(212,175,55,0.3)]`
-              : 'border-[#2D2B36] opacity-65 hover:opacity-95 hover:-translate-y-1.5 hover:z-20',
+              ? `${aura.borderPlayable} ${aura.ambientShadow} ${aura.hoverShadow} hover:-translate-y-2.5 hover:z-20`
+              : `${aura.borderMuted} ${aura.mutedShadow} ${aura.hoverShadow} opacity-85 hover:opacity-100 hover:-translate-y-1.5 hover:z-20`,
           onClick ? 'cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8C96B]' : '',
         ].join(' ')}
       >
-        {/* Inner ornate gold hairline */}
-        <div className="pointer-events-none absolute inset-[3px] border border-[#D4AF37]/30 rounded-[3px] z-20" />
+        {/* Inner ornate timing-tinted hairline */}
+        <div
+          className={`pointer-events-none absolute inset-[3px] border ${aura.innerHairline} rounded-[3px] z-20`}
+        />
 
         {/* Full-bleed Gothic Woodcut Artwork */}
         <img
@@ -110,18 +172,26 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
           }}
         />
 
+        {/* Per-timing atmospheric aura sheen */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{ background: aura.edgeSheen }}
+        />
+
         {/* Atmospheric top & bottom scrim for razor-sharp Cost & Name legibility */}
         <div
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, rgba(8,8,10,0.42) 0%, transparent 28%, rgba(8,8,10,0.22) 55%, rgba(8,8,10,0.95) 86%, rgba(8,8,10,0.99) 100%)',
+              card.timing === 'omen'
+                ? 'linear-gradient(180deg, rgba(14,7,5,0.52) 0%, transparent 30%, rgba(12,6,5,0.34) 55%, rgba(8,6,7,0.96) 86%, rgba(6,5,6,0.99) 100%)'
+                : 'linear-gradient(180deg, rgba(8,8,10,0.42) 0%, transparent 28%, rgba(8,8,10,0.22) 55%, rgba(8,8,10,0.95) 86%, rgba(8,8,10,0.99) 100%)',
           }}
         />
 
         {/* Sculpted Mana Cost Gem (Top-Left ONLY — no numbers/indices anywhere else!) */}
         <span
-          className="absolute top-1.5 left-1.5 z-10 inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded-[2px] border border-[#E8C96B]/90 bg-[#09090D]/92 font-mono text-[11px] font-bold text-[#F6DE8D] tabular-nums shadow-[0_3px_8px_rgba(0,0,0,0.9)]"
+          className={`absolute top-1.5 left-1.5 z-10 inline-flex items-center justify-center min-w-[22px] h-[22px] px-1 rounded-[2px] border bg-[#09090D]/92 font-mono text-[11px] font-bold tabular-nums shadow-[0_3px_8px_rgba(0,0,0,0.9)] ${aura.costGem}`}
           title={`${card.cost} Mana`}
         >
           {card.cost}
@@ -146,24 +216,26 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
       onMouseLeave={() => onHoverCard?.(null)}
       onFocus={() => onHoverCard?.(card)}
       onBlur={() => onHoverCard?.(null)}
+      data-card-timing={card.timing}
       aria-label={ariaLabel ?? `${cardName} — ${card.cost} Mana — ${timingLabel}. ${cardDesc}`}
       className={[
         'group relative flex flex-col text-left select-none rounded-[5px] border transition-all duration-150 overflow-hidden w-full',
         'bg-gradient-to-b from-[#17151D] via-[#100F15] to-[#0A090E] text-[#F4EFE6]',
-        'shadow-[0_12px_26px_rgba(0,0,0,0.78)]',
         selected
-          ? 'border-[#F6DE8D] ring-2 ring-[#E8C96B]/90 shadow-[0_16px_32px_rgba(0,0,0,0.92),0_0_20px_rgba(212,175,55,0.35)]'
+          ? `${aura.borderSelected} ${aura.selectedShadow}`
           : playable
-            ? `${style.border} hover:border-[#F6DE8D] hover:-translate-y-1 hover:shadow-[0_16px_30px_rgba(0,0,0,0.9)]`
-            : 'border-[#2D2B36] opacity-75',
+            ? `${aura.borderPlayable} ${aura.ambientShadow} ${aura.hoverShadow} hover:-translate-y-1`
+            : `${aura.borderMuted} opacity-75`,
         onClick ? 'cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E8C96B]' : '',
       ].join(' ')}
     >
-      {/* Inner ornate gold hairline border */}
-      <div className="pointer-events-none absolute inset-[3px] border border-[#D4AF37]/30 rounded-[3px] z-20" />
+      {/* Inner ornate timing-tinted hairline border */}
+      <div
+        className={`pointer-events-none absolute inset-[3px] border ${aura.innerHairline} rounded-[3px] z-20`}
+      />
 
       {/* Full-Bleed Woodcut Illustration Window */}
-      <div className="relative w-full h-[126px] overflow-hidden bg-[#08080A] border-b border-[#D4AF37]/35">
+      <div className="relative w-full h-[126px] overflow-hidden bg-[#08080A] border-b border-[#D4AF37]/30">
         <img
           src={plate.imageUrl}
           alt=""
@@ -177,12 +249,12 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         />
 
         <div
-          className={`pointer-events-none absolute inset-0 bg-gradient-to-b ${style.topGlow} via-transparent to-[#0B0A0F]/95`}
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-b ${aura.topGlow} via-transparent to-[#0B0A0F]/95`}
         />
 
         {/* Top-Left Mana Cost Diamond */}
         <span
-          className="absolute top-1.5 left-1.5 z-10 inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-[2px] border border-[#E8C96B]/85 bg-[#09090D]/92 font-mono text-[11px] font-bold text-[#F6DE8D] tabular-nums shadow-[0_3px_8px_rgba(0,0,0,0.85)]"
+          className={`absolute top-1.5 left-1.5 z-10 inline-flex items-center justify-center min-w-[24px] h-[22px] px-1.5 rounded-[2px] border bg-[#09090D]/92 font-mono text-[11px] font-bold tabular-nums shadow-[0_3px_8px_rgba(0,0,0,0.85)] ${aura.costGem}`}
           title={`${card.cost} Mana`}
         >
           {card.cost}
@@ -206,7 +278,7 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
       {/* Lower Engraved Typography Plate */}
       <div className="px-2.5 pt-2 pb-2.5 space-y-1">
         <div className="flex items-center justify-between gap-1 text-[9.5px] font-semibold tracking-wide">
-          <span className={style.text}>{timingLabel}</span>
+          <span className={aura.text}>{timingLabel}</span>
           <span className="text-[#9E978E] truncate">{t.families[card.family]}</span>
         </div>
 

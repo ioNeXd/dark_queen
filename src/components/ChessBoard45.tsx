@@ -291,27 +291,27 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                     </div>
                   )}
 
-                  {/* Pending Vigil (Golden Candles) or Omen (Crimson Skull) Floor Mark */}
+                  {/* Pending Vigil (Spectral Blue) or Omen (Dark Burnt-Orange Death) Floor Mark */}
                   {delayedOnSq && (
                     <div
                       className={`pointer-events-none absolute inset-0.5 rounded-[2px] z-10 ${
                         delayedOnSq.kind === 'vigil'
                           ? isDelayedCenter
-                            ? 'border-2 border-[#E8C96B]/95 shadow-[inset_0_0_12px_rgba(232,201,107,0.38)]'
-                            : 'border border-dashed border-[#E8C96B]/70 bg-[#E8C96B]/10'
+                            ? 'border-2 border-[#56B4F5]/95 shadow-[inset_0_0_14px_rgba(78,168,222,0.48)]'
+                            : 'border border-dashed border-[#4EA8DE]/75 bg-[#0E2233]/35'
                           : isDelayedCenter
-                            ? 'border-2 border-[#C23B3B]/95 shadow-[inset_0_0_14px_rgba(194,59,59,0.52)]'
-                            : 'border border-dashed border-[#C23B3B]/75 bg-[#C23B3B]/12'
+                            ? 'border-2 border-[#D95D24]/95 shadow-[inset_0_0_16px_rgba(194,75,18,0.58)]'
+                            : 'border border-dashed border-[#C9581A]/80 bg-[#230E07]/42'
                       }`}
                       aria-hidden="true"
                     >
                       {isDelayedCenter && (
                         <span
                           className={`absolute top-0.5 right-0.5 text-[10px] leading-none ${
-                            delayedOnSq.kind === 'vigil' ? 'text-[#F6DE8D]' : 'text-[#F09A9A]'
+                            delayedOnSq.kind === 'vigil' ? 'text-[#8AD1FF]' : 'text-[#FB923C]'
                           }`}
                         >
-                          {delayedOnSq.kind === 'vigil' ? '🕯' : '☠'}
+                          {delayedOnSq.kind === 'vigil' ? '✦' : '☠'}
                         </span>
                       )}
                     </div>

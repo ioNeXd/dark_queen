@@ -7,8 +7,8 @@ import type { PieceType } from '../game/types';
  */
 export const GAME_BALANCE = {
   /** Player starting and maximum Blood HP */
-  startingHp: 30,
-  maxHp: 30,
+  startingHp: 45,
+  maxHp: 45,
 
   /** Mana economy */
   startingMana: 2,

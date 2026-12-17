@@ -19,11 +19,30 @@ interface CardHoverInspectorProps {
   contextNote?: string;
 }
 
-const TIMING_ACCENT: Record<CardDefinition['timing'], string> = {
-  instant: 'text-[#F6DE8D]',
-  ritual: 'text-[#F29C9C]',
-  vigil: 'text-[#FFE28A]',
-  omen: 'text-[#F5A8A8]',
+const TIMING_STYLE: Record<
+  CardDefinition['timing'],
+  { text: string; frame: string; hairline: string }
+> = {
+  instant: {
+    text: 'text-[#F6DE8D]',
+    frame: 'border-[#E8C96B] shadow-[0_24px_64px_rgba(0,0,0,0.95),0_0_30px_rgba(232,201,107,0.3)]',
+    hairline: 'border-[#E8C96B]/35',
+  },
+  ritual: {
+    text: 'text-[#F87171]',
+    frame: 'border-[#DC4444] shadow-[0_24px_64px_rgba(0,0,0,0.95),0_0_32px_rgba(220,58,58,0.34)]',
+    hairline: 'border-[#EF5350]/35',
+  },
+  vigil: {
+    text: 'text-[#7CC6FE]',
+    frame: 'border-[#4EA8DE] shadow-[0_24px_64px_rgba(0,0,0,0.95),0_0_32px_rgba(78,168,222,0.38)]',
+    hairline: 'border-[#60B5F5]/40',
+  },
+  omen: {
+    text: 'text-[#FB923C]',
+    frame: 'border-[#C9581A] shadow-[0_24px_64px_rgba(0,0,0,0.98),0_0_34px_rgba(194,75,18,0.42)]',
+    hairline: 'border-[#EA580C]/40',
+  },
 };
 
 export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
@@ -38,15 +57,16 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
   const cardName = pickText(card.name, locale);
   const cardDesc = pickText(card.description, locale);
   const scene = card.sceneId ? SCENE_REGISTRY[card.sceneId] : null;
+  const tStyle = TIMING_STYLE[card.timing];
 
   return (
     <aside
       aria-live="off"
       data-testid="card-hover-inspector"
-      className="pointer-events-none fixed left-4 top-1/2 -translate-y-1/2 z-50 w-[276px] rounded-[6px] bg-gradient-to-b from-[#16141C] via-[#0F0E14] to-[#0A090E] border-2 border-[#D4AF37] shadow-[0_24px_64px_rgba(0,0,0,0.95),0_0_28px_rgba(212,175,55,0.22)] overflow-hidden transition-opacity duration-150"
+      className={`pointer-events-none fixed left-4 top-1/2 -translate-y-1/2 z-50 w-[276px] rounded-[6px] bg-gradient-to-b from-[#16141C] via-[#0F0E14] to-[#0A090E] border-2 overflow-hidden transition-opacity duration-150 ${tStyle.frame}`}
     >
-      {/* Inner ornate gold hairline */}
-      <div className="pointer-events-none absolute inset-[4px] border border-[#D4AF37]/30 rounded-[3px] z-20" />
+      {/* Inner ornate timing-tinted hairline */}
+      <div className={`pointer-events-none absolute inset-[4px] border rounded-[3px] z-20 ${tStyle.hairline}`} />
 
       {/* Top Art Stage */}
       <div className="relative h-[176px] w-full overflow-hidden bg-[#08080A] border-b border-[#D4AF37]/40">
@@ -106,7 +126,7 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
       <div className="relative z-10 p-3.5 space-y-2.5">
         {/* Unboxed clean metadata line */}
         <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-          <span className={TIMING_ACCENT[card.timing]}>{t.timing[card.timing]}</span>
+          <span className={tStyle.text}>{t.timing[card.timing]}</span>
           <span className="text-[#5C5766]" aria-hidden="true">·</span>
           <span className="text-[#B8B2A6]">{t.families[card.family]}</span>
         </div>

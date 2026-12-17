@@ -106,7 +106,7 @@ export const SCENE_REGISTRY: Record<SceneId, SceneDefinition> = {
   },
 };
 
-export const TITLE_KEY_ART_URL = './src/assets/images/title_dark_queen_1797541100087.jpg';
+export const TITLE_KEY_ART_URL = './src/assets/images/dark_queen_throne_4k_1797547057602.jpg';
 
 export const OPPONENT_CHARACTERS: OpponentCharacterDef[] = [
   {
