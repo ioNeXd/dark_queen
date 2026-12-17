@@ -31,6 +31,17 @@ export type P2PMessage =
 
 const PEER_PREFIX = 'darkqueen-tarot-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PEER_OPTIONS = {
+  debug: 0,
+  secure: true,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+    ],
+  },
+};
 
 export function generateRoomCode(): string {
   let code = 'DQ-';
@@ -80,7 +91,7 @@ export class P2PRoomManager {
 
     callbacks.onStatus('creating');
     const peerId = `${PEER_PREFIX}${this.roomCode}`;
-    const peer = new Peer(peerId, { debug: 0 });
+    const peer = new Peer(peerId, PEER_OPTIONS);
     this.peer = peer;
 
     peer.on('open', () => {
@@ -120,7 +131,7 @@ export class P2PRoomManager {
     }
 
     callbacks.onStatus('connecting', this.roomCode);
-    const peer = new Peer({ debug: 0 });
+    const peer = new Peer(PEER_OPTIONS);
     this.peer = peer;
 
     peer.on('open', () => {
