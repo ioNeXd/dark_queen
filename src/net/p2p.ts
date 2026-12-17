@@ -2,16 +2,34 @@
  * Static WebRTC P2P Room & Waiting-Room Manager for DARK QUEEN (zero backend required).
  * Uses PeerJS public signaling + multi-provider STUN ICE servers for internet matches (GitHub Pages),
  * plus an automatic same-browser BroadcastChannel bridge when testing two tabs locally.
- * Syncs:
- * - Room creation & Waiting Room lobby state (Host & Guest names, portraits, decks, Ready flags)
- * - Two-player Ready check before launching the synchronized match
- * - Match initialization handshake (deterministic seed, deckPlayMode, decks, names, portraits)
- * - Sequenced, idempotent GameActions so moves, cards, VFX, 7 scenes, and Gothic Rock
- *   execute identically on both peers.
+ *
+ * Handshake & Conflict Guarantees:
+ * - Guest joins ONLY with the room code + player name (Host is the sole rule authority).
+ * - Guest retries `hello` automatically until Host replies with authoritative `lobby_state`
+ *   (eliminates dropped-first-packet stalls on WebRTC).
+ * - Dual-transport collision guard: once either BroadcastChannel (same browser) OR WebRTC
+ *   DataConnection is active, the secondary transport never resets or overwrites the room.
  */
 
 import Peer, { type DataConnection } from 'peerjs';
-import type { DeckPlayMode, GameAction } from '../game/types';
+import type { GameAction } from '../game/types';
+import {
+  generateRoomCode,
+  normalizeRoomCode,
+  type GuestDeckChangePayload,
+  type GuestHelloPayload,
+  type P2PLobbySnapshot,
+  type P2PMatchInitPayload,
+} from './lobbyProtocol';
+
+export {
+  generateRoomCode,
+  normalizeRoomCode,
+  type GuestDeckChangePayload,
+  type GuestHelloPayload,
+  type P2PLobbySnapshot,
+  type P2PMatchInitPayload,
+};
 
 export type P2PStatus =
   | 'idle'
@@ -22,40 +40,10 @@ export type P2PStatus =
   | 'error'
   | 'closed';
 
-export interface P2PLobbySnapshot {
-  roomCode: string;
-  deckPlayMode: DeckPlayMode;
-  hostName: string;
-  hostCharacterId: string;
-  hostDeckName: string;
-  hostReady: boolean;
-  guestConnected: boolean;
-  guestName: string;
-  guestCharacterId: string;
-  guestDeckName: string;
-  guestReady: boolean;
-}
-
-export interface P2PMatchInitPayload {
-  seed: number;
-  deckPlayMode: DeckPlayMode;
-  whiteName: string;
-  blackName: string;
-  whiteCharacterId: string;
-  blackCharacterId: string;
-  whiteDeckIds: string[];
-  blackDeckIds: string[];
-}
-
 export type P2PMessage =
-  | {
-      type: 'hello';
-      guestName: string;
-      guestDeckIds: string[];
-      guestDeckName: string;
-      guestCharacterId: string;
-    }
+  | ({ type: 'hello' } & GuestHelloPayload)
   | { type: 'lobby_state'; lobby: P2PLobbySnapshot }
+  | ({ type: 'guest_deck_change' } & GuestDeckChangePayload)
   | { type: 'ready_toggle'; ready: boolean }
   | { type: 'leave_lobby' }
   | { type: 'match_init'; payload: P2PMatchInitPayload }
@@ -63,7 +51,6 @@ export type P2PMessage =
   | { type: 'rematch_request'; payload: P2PMatchInitPayload };
 
 const PEER_PREFIX = 'darkqueen-tarot-';
-const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PEER_OPTIONS = {
   debug: 0,
   secure: true,
@@ -77,24 +64,6 @@ const PEER_OPTIONS = {
     ],
   },
 };
-
-export function generateRoomCode(): string {
-  let code = 'DQ-';
-  for (let i = 0; i < 4; i += 1) {
-    code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  }
-  return code;
-}
-
-export function normalizeRoomCode(raw: string): string {
-  const cleaned = raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  if (!cleaned) return '';
-  if (cleaned.startsWith('DQ-')) return cleaned.slice(0, 7);
-  if (cleaned.startsWith('DQ') && cleaned.length >= 6) {
-    return `DQ-${cleaned.slice(2, 6)}`;
-  }
-  return `DQ-${cleaned.slice(0, 4)}`;
-}
 
 export function buildInviteUrl(roomCode: string): string {
   if (typeof window === 'undefined') return `?room=${roomCode}`;
@@ -121,40 +90,55 @@ export class P2PRoomManager {
   private conn: DataConnection | null = null;
   private localChannel: BroadcastChannel | null = null;
   private localConnected = false;
+  private handshakeAcked = false;
   private instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   private joinTimeout: number | null = null;
+  private helloRetryInterval: number | null = null;
   private callbacks: P2PCallbacks | null = null;
   private lastReceivedSeq = -1;
   private intentionallyClosed = false;
   public roomCode = '';
   public role: 'host' | 'guest' | null = null;
 
-  private clearJoinTimeout(): void {
+  private clearTimers(): void {
     if (this.joinTimeout !== null) {
       window.clearTimeout(this.joinTimeout);
       this.joinTimeout = null;
     }
+    if (this.helloRetryInterval !== null) {
+      window.clearInterval(this.helloRetryInterval);
+      this.helloRetryInterval = null;
+    }
   }
 
-  private openLocalChannel(roomCode: string, role: 'host' | 'guest'): void {
-    if (typeof BroadcastChannel === 'undefined') return;
+  private closeLocalChannel(): void {
     try {
       this.localChannel?.close();
     } catch {
       /* noop */
     }
+    this.localChannel = null;
+    this.localConnected = false;
+  }
+
+  private openLocalChannel(roomCode: string, role: 'host' | 'guest'): void {
+    if (typeof BroadcastChannel === 'undefined') return;
+    this.closeLocalChannel();
     const ch = new BroadcastChannel(`darkqueen-p2p-${roomCode}`);
     this.localChannel = ch;
     ch.onmessage = (ev: MessageEvent<LocalEnvelope>) => {
       const data = ev.data;
       if (!data || data.senderId === this.instanceId) return;
       if (data.role === role) return;
-      // Ignore BroadcastChannel if WebRTC DataConnection is already open
+      // Ignore BroadcastChannel if a real WebRTC DataConnection is already open
       if (this.conn?.open) return;
 
       if (!this.localConnected) {
         this.localConnected = true;
-        this.clearJoinTimeout();
+        if (this.joinTimeout !== null) {
+          window.clearTimeout(this.joinTimeout);
+          this.joinTimeout = null;
+        }
         this.callbacks?.onStatus('connected', this.roomCode);
       }
       if (data.msg.type === 'leave_lobby') {
@@ -166,6 +150,10 @@ export class P2PRoomManager {
 
   private handleIncomingMessage(msg: P2PMessage): void {
     if (!msg || typeof msg !== 'object' || !('type' in msg)) return;
+    if (msg.type === 'lobby_state' || msg.type === 'match_init') {
+      this.handshakeAcked = true;
+      this.clearTimers();
+    }
     if (msg.type === 'action') {
       if (msg.seq <= this.lastReceivedSeq) return; // Idempotency guard
       this.lastReceivedSeq = msg.seq;
@@ -176,6 +164,7 @@ export class P2PRoomManager {
   public hostRoom(callbacks: P2PCallbacks, preferredCode?: string, attempt = 0): string {
     this.disconnect();
     this.intentionallyClosed = false;
+    this.handshakeAcked = false;
     this.callbacks = callbacks;
     this.role = 'host';
     this.roomCode = preferredCode ? normalizeRoomCode(preferredCode) : generateRoomCode();
@@ -195,6 +184,15 @@ export class P2PRoomManager {
     });
 
     peer.on('connection', (connection) => {
+      // If same-browser local bridge already connected this room, do not disrupt it
+      if (this.localConnected) {
+        try {
+          connection.close();
+        } catch {
+          /* noop */
+        }
+        return;
+      }
       if (this.conn && this.conn.open) {
         connection.close();
         return;
@@ -203,6 +201,7 @@ export class P2PRoomManager {
     });
 
     peer.on('error', (err) => {
+      if (this.localConnected) return;
       const errType = (err as { type?: string })?.type;
       if (errType === 'unavailable-id' && !preferredCode && attempt < 3) {
         this.hostRoom(callbacks, undefined, attempt + 1);
@@ -227,10 +226,11 @@ export class P2PRoomManager {
   public joinRoom(
     roomCodeInput: string,
     callbacks: P2PCallbacks,
-    helloPayload: Omit<Extract<P2PMessage, { type: 'hello' }>, 'type'>,
+    helloPayload: GuestHelloPayload,
   ): void {
     this.disconnect();
     this.intentionallyClosed = false;
+    this.handshakeAcked = false;
     this.callbacks = callbacks;
     this.role = 'guest';
     this.roomCode = normalizeRoomCode(roomCodeInput);
@@ -243,23 +243,43 @@ export class P2PRoomManager {
 
     callbacks.onStatus('connecting', this.roomCode);
 
-    // Same-browser tab bridge (instant when testing Host & Guest in two tabs on the same device)
+    const postHello = () => {
+      if (this.intentionallyClosed || this.handshakeAcked) return;
+      if (this.conn?.open) {
+        this.conn.send({ type: 'hello', ...helloPayload } satisfies P2PMessage);
+        return;
+      }
+      if (this.localChannel) {
+        this.localChannel.postMessage({
+          senderId: this.instanceId,
+          role: 'guest',
+          msg: { type: 'hello', ...helloPayload },
+        } satisfies LocalEnvelope);
+      }
+    };
+
+    // Same-browser tab bridge (instant when Host & Guest are in two tabs on the same browser)
     this.openLocalChannel(this.roomCode, 'guest');
-    if (this.localChannel) {
-      window.setTimeout(() => {
-        if (!this.intentionallyClosed && !this.conn?.open && this.localChannel) {
-          this.localChannel.postMessage({
-            senderId: this.instanceId,
-            role: 'guest',
-            msg: { type: 'hello', ...helloPayload },
-          } satisfies LocalEnvelope);
+    window.setTimeout(() => {
+      postHello();
+    }, 100);
+
+    // Retry hello gently until Host replies with authoritative lobby_state
+    this.helloRetryInterval = window.setInterval(() => {
+      if (this.handshakeAcked || this.intentionallyClosed) {
+        if (this.helloRetryInterval !== null) {
+          window.clearInterval(this.helloRetryInterval);
+          this.helloRetryInterval = null;
         }
-      }, 150);
-    }
+        return;
+      }
+      postHello();
+    }, 650);
 
     // Timeout guard if neither WebRTC nor same-browser bridge connects
     this.joinTimeout = window.setTimeout(() => {
-      if (!this.conn?.open && !this.localConnected && !this.intentionallyClosed) {
+      if (!this.handshakeAcked && !this.conn?.open && !this.localConnected && !this.intentionallyClosed) {
+        this.clearTimers();
         callbacks.onStatus('error', 'CONNECTION_TIMEOUT');
       }
     }, 15000);
@@ -268,17 +288,19 @@ export class P2PRoomManager {
     this.peer = peer;
 
     peer.on('open', () => {
-      if (this.localConnected) return;
+      if (this.localConnected || this.handshakeAcked || this.intentionallyClosed) return;
       const targetId = `${PEER_PREFIX}${this.roomCode}`;
       const connection = peer.connect(targetId, { reliable: true, serialization: 'json' });
       this.attachConnection(connection, () => {
-        this.send({ type: 'hello', ...helloPayload });
+        // Real WebRTC succeeded before BroadcastChannel — stop BroadcastChannel to prevent dual-transport collision
+        this.closeLocalChannel();
+        postHello();
       });
     });
 
     peer.on('error', (err) => {
-      if (this.localConnected) return;
-      this.clearJoinTimeout();
+      if (this.localConnected || this.handshakeAcked) return;
+      this.clearTimers();
       const errType = (err as { type?: string })?.type;
       callbacks.onStatus('error', errType || err?.message || 'Peer error');
     });
@@ -288,8 +310,18 @@ export class P2PRoomManager {
     this.conn = connection;
 
     connection.on('open', () => {
-      this.clearJoinTimeout();
-      this.localConnected = false; // Prefer real WebRTC DataConnection once open
+      if (this.localConnected) {
+        try {
+          connection.close();
+        } catch {
+          /* noop */
+        }
+        return;
+      }
+      if (this.joinTimeout !== null) {
+        window.clearTimeout(this.joinTimeout);
+        this.joinTimeout = null;
+      }
       this.callbacks?.onStatus('connected', this.roomCode);
       onOpenExtra?.();
     });
@@ -342,7 +374,8 @@ export class P2PRoomManager {
 
   public disconnect(): void {
     this.intentionallyClosed = true;
-    this.clearJoinTimeout();
+    this.handshakeAcked = false;
+    this.clearTimers();
     try {
       if (this.conn?.open) {
         this.conn.send({ type: 'leave_lobby' } satisfies P2PMessage);
@@ -366,15 +399,9 @@ export class P2PRoomManager {
     } catch {
       /* noop */
     }
-    try {
-      this.localChannel?.close();
-    } catch {
-      /* noop */
-    }
+    this.closeLocalChannel();
     this.conn = null;
     this.peer = null;
-    this.localChannel = null;
-    this.localConnected = false;
     this.role = null;
     this.lastReceivedSeq = -1;
   }

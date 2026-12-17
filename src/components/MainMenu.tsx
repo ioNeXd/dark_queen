@@ -51,8 +51,6 @@ interface MainMenuProps {
   onJoinP2PRoom: (opts: {
     roomCode: string;
     guestName: string;
-    guestDeckIds: string[];
-    guestDeckName: string;
   }) => void;
   onCancelP2P: () => void;
   onOpenCatalog: () => void;
@@ -653,39 +651,35 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       data-testid="join-room-input"
                       value={joinCodeInput}
                       onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && p2pStatus !== 'connecting' && joinCodeInput.trim()) {
+                          onJoinP2PRoom({
+                            roomCode: joinCodeInput,
+                            guestName:
+                              prefs.playerName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
+                          });
+                        }
+                      }}
                       placeholder={t.p2p.joinPlaceholder}
                       className="w-full px-3.5 py-2.5 min-h-[44px] bg-[#09090D] border border-[#D4AF37]/50 rounded-[3px] font-mono text-base tracking-[0.18em] uppercase text-[#F4EFE6]"
                     />
                   </label>
 
-                  {/* Guest deck choice (used when host picked Com Baralhos) */}
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[#B8B2A6]">{t.setup.chooseDeck}</span>
-                    <select
-                      value={whiteDeckChoice}
-                      onChange={(e) => setWhiteDeckChoice(e.target.value)}
-                      className="w-full px-3 py-2 min-h-[40px] bg-[#09090D] border border-[#D4AF37]/40 rounded-[3px] text-xs text-[#F4EFE6]"
-                    >
-                      {allDeckOptions.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <p className="text-[11px] text-[#B8B2A6] leading-relaxed">
+                    {prefs.locale === 'pt-BR'
+                      ? 'As regras e o modo de cartas são definidos por quem criou a sala. Digite apenas o código e entre.'
+                      : 'Match rules and card mode are set by the room host. Just enter the code and join.'}
+                  </p>
 
                   <button
                     type="button"
                     data-testid="join-room-submit"
-                    disabled={p2pStatus === 'connecting'}
+                    disabled={p2pStatus === 'connecting' || !joinCodeInput.trim()}
                     onClick={() =>
                       onJoinP2PRoom({
                         roomCode: joinCodeInput,
-                        guestName: prefs.playerName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
-                        guestDeckIds: resolveDeckIds(whiteDeckChoice),
-                        guestDeckName:
-                          allDeckOptions.find((d) => d.id === whiteDeckChoice)?.label ??
-                          t.setup.modeRandomAll,
+                        guestName:
+                          prefs.playerName.trim() || GAME_BALANCE.defaultSecondPlayerBadgeName,
                       })
                     }
                     className="w-full py-3 min-h-[46px] bg-[#D4AF37] hover:bg-[#E8C96B] disabled:opacity-50 text-[#08080A] font-display text-sm font-bold uppercase tracking-widest rounded-[3px] cursor-pointer"

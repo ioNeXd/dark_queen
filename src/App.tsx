@@ -50,6 +50,18 @@ import type {
 } from './game/types';
 import { formatTemplate, getDict, pickText } from './i18n';
 import {
+  applyGuestDeckChange,
+  applyGuestDisconnect,
+  applyGuestHello,
+  applyLobbyReadyToggle,
+  buildMatchInitPayload,
+  createGuestConnectingLobby,
+  createHostLobby,
+  generateRoomCode,
+  isLobbyReadyToLaunch,
+  type HostRoomConfig,
+} from './net/lobbyProtocol';
+import {
   normalizeRoomCode,
   p2pManager,
   type P2PLobbySnapshot,
@@ -168,14 +180,11 @@ export function App() {
   const [lobbyStartingDuel, setLobbyStartingDuel] = useState(false);
   const p2pLobbyRef = useRef<P2PLobbySnapshot | null>(null);
   const launchTimerRef = useRef<number | null>(null);
-  const hostP2PConfigRef = useRef<{
-    deckPlayMode: DeckPlayMode;
-    hostName: string;
-    hostDeckIds: string[];
-    hostDeckName: string;
-    hostCharacterId: string;
-  } | null>(null);
+  const hostP2PConfigRef = useRef<HostRoomConfig | null>(null);
   const guestDeckIdsRef = useRef<string[]>([...ALL_52_CARD_IDS]);
+  const localGuestIdRef = useRef<string>(
+    `guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  );
 
   // Track last processed history event index
   const lastProcessedSeqRef = useRef<number>(-1);
@@ -334,7 +343,7 @@ export function App() {
   const checkBothReadyAndLaunch = useCallback(
     (snapshot: P2PLobbySnapshot) => {
       if (p2pManager.role !== 'host') return;
-      if (!snapshot.guestConnected || !snapshot.hostReady || !snapshot.guestReady) {
+      if (!isLobbyReadyToLaunch(snapshot)) {
         clearLobbyLaunchTimer();
         return;
       }
@@ -346,24 +355,16 @@ export function App() {
       launchTimerRef.current = window.setTimeout(() => {
         launchTimerRef.current = null;
         const latest = p2pLobbyRef.current;
-        if (!latest || !latest.guestConnected || !latest.hostReady || !latest.guestReady) {
+        if (!latest || !isLobbyReadyToLaunch(latest)) {
           setLobbyStartingDuel(false);
           return;
         }
-        const payload: P2PMatchInitPayload = {
-          seed: Date.now() & 0x7fffffff,
-          deckPlayMode: hostCfg.deckPlayMode,
-          whiteName: latest.hostName,
-          blackName: latest.guestName || GAME_BALANCE.defaultSecondPlayerBadgeName,
-          whiteCharacterId: latest.hostCharacterId,
-          blackCharacterId: latest.guestCharacterId,
-          whiteDeckIds:
-            hostCfg.deckPlayMode === 'random_all' ? [...ALL_52_CARD_IDS] : hostCfg.hostDeckIds,
-          blackDeckIds:
-            hostCfg.deckPlayMode === 'random_all'
-              ? [...ALL_52_CARD_IDS]
-              : guestDeckIdsRef.current,
-        };
+        const payload = buildMatchInitPayload(
+          latest,
+          hostCfg,
+          guestDeckIdsRef.current,
+          Date.now() & 0x7fffffff,
+        );
         p2pManager.send({ type: 'match_init', payload });
         setLobbyStartingDuel(false);
         bootP2PMatch(payload, 'white');
@@ -380,24 +381,49 @@ export function App() {
         const current = p2pLobbyRef.current;
         if (!hostCfg || !current) return;
 
-        guestDeckIdsRef.current = msg.guestDeckIds;
-        const guestCharId =
-          msg.guestCharacterId !== hostCfg.hostCharacterId
-            ? msg.guestCharacterId
-            : pickRandomCharacterId(hostCfg.hostCharacterId);
-
-        const nextLobby: P2PLobbySnapshot = {
-          ...current,
-          guestConnected: true,
-          guestName: msg.guestName || GAME_BALANCE.defaultSecondPlayerBadgeName,
-          guestCharacterId: guestCharId,
-          guestDeckName: msg.guestDeckName || current.hostDeckName,
-          guestReady: false,
-        };
+        const { lobby: nextLobby, guestDeckIds, isDuplicate } = applyGuestHello(
+          current,
+          hostCfg,
+          {
+            guestId: msg.guestId,
+            guestName: msg.guestName,
+            guestCharacterId: msg.guestCharacterId,
+          },
+          guestDeckIdsRef.current,
+          (hostCharId) => pickRandomCharacterId(hostCharId),
+        );
+        guestDeckIdsRef.current = guestDeckIds;
         updateLobby(nextLobby);
         setP2pError(null);
+        // Always reply with authoritative Host lobby_state so Guest's hello-retry stops immediately
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
-        soundEngine.playSfx('card_draw');
+        if (!isDuplicate) {
+          soundEngine.playSfx('card_draw');
+        }
+        return;
+      }
+
+      if (msg.type === 'guest_deck_change') {
+        if (p2pManager.role !== 'host') return;
+        const hostCfg = hostP2PConfigRef.current;
+        const current = p2pLobbyRef.current;
+        if (!hostCfg || !current) return;
+
+        const { lobby: nextLobby, guestDeckIds, accepted } = applyGuestDeckChange(
+          current,
+          hostCfg,
+          {
+            deckId: msg.deckId,
+            deckName: msg.deckName,
+            deckIds: msg.deckIds,
+          },
+          guestDeckIdsRef.current,
+        );
+        if (!accepted) return;
+        guestDeckIdsRef.current = guestDeckIds;
+        updateLobby(nextLobby);
+        clearLobbyLaunchTimer();
+        p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
         return;
       }
 
@@ -405,11 +431,7 @@ export function App() {
         updateLobby(msg.lobby);
         setP2pRoomCode(msg.lobby.roomCode);
         setP2pError(null);
-        if (msg.lobby.guestConnected && msg.lobby.hostReady && msg.lobby.guestReady) {
-          setLobbyStartingDuel(true);
-        } else {
-          setLobbyStartingDuel(false);
-        }
+        setLobbyStartingDuel(isLobbyReadyToLaunch(msg.lobby));
         return;
       }
 
@@ -417,10 +439,7 @@ export function App() {
         if (p2pManager.role !== 'host') return;
         const current = p2pLobbyRef.current;
         if (!current || !current.guestConnected) return;
-        const nextLobby: P2PLobbySnapshot = {
-          ...current,
-          guestReady: msg.ready,
-        };
+        const nextLobby = applyLobbyReadyToggle(current, 'guest', msg.ready);
         updateLobby(nextLobby);
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
         soundEngine.playSfx('card_draw');
@@ -433,13 +452,7 @@ export function App() {
         if (p2pManager.role === 'host') {
           const current = p2pLobbyRef.current;
           if (current) {
-            updateLobby({
-              ...current,
-              guestConnected: false,
-              guestName: '',
-              guestDeckName: '',
-              guestReady: false,
-            });
+            updateLobby(applyGuestDisconnect(current));
           }
           setP2pStatus('waiting');
         } else {
@@ -476,64 +489,55 @@ export function App() {
 
       const hostCharId = pickRandomCharacterId();
       const fallbackGuestCharId = pickRandomCharacterId(hostCharId);
-      hostP2PConfigRef.current = {
+      const hostCfg: HostRoomConfig = {
         ...opts,
         hostCharacterId: hostCharId,
       };
+      hostP2PConfigRef.current = hostCfg;
+      guestDeckIdsRef.current = [...ALL_52_CARD_IDS];
 
-      const code = p2pManager.hostRoom({
-        onStatus: (status, detail) => {
-          setP2pStatus(status);
-          if ((status === 'creating' || status === 'waiting') && detail) {
-            setP2pRoomCode(detail);
-            if (p2pLobbyRef.current) {
-              updateLobby({ ...p2pLobbyRef.current, roomCode: detail });
-            }
-          }
-          if (status === 'error') setP2pError(detail ?? 'ERROR');
-        },
-        onMessage: handleP2PMessage,
-        onGuestDisconnected: () => {
-          clearLobbyLaunchTimer();
-          if (p2pLobbyRef.current) {
-            updateLobby({
-              ...p2pLobbyRef.current,
-              guestConnected: false,
-              guestName: '',
-              guestDeckName: '',
-              guestReady: false,
-            });
-          }
-          setP2pStatus('waiting');
-        },
-      });
-
-      setP2pRoomCode(code);
-      updateLobby({
-        roomCode: code,
-        deckPlayMode: opts.deckPlayMode,
-        hostName: opts.hostName,
-        hostCharacterId: hostCharId,
-        hostDeckName: opts.hostDeckName,
-        hostReady: false,
-        guestConnected: false,
-        guestName: '',
-        guestCharacterId: fallbackGuestCharId,
-        guestDeckName: '',
-        guestReady: false,
-      });
+      // Initialize Lobby state BEFORE opening Peer/BroadcastChannel so early `hello` packets are never dropped
+      const initialCode = generateRoomCode();
+      setP2pRoomCode(initialCode);
+      updateLobby(createHostLobby(initialCode, hostCfg, fallbackGuestCharId));
       setScreen('lobby');
+
+      const code = p2pManager.hostRoom(
+        {
+          onStatus: (status, detail) => {
+            setP2pStatus(status);
+            if ((status === 'creating' || status === 'waiting') && detail) {
+              setP2pRoomCode(detail);
+              if (p2pLobbyRef.current && p2pLobbyRef.current.roomCode !== detail) {
+                updateLobby({ ...p2pLobbyRef.current, roomCode: detail });
+              }
+            }
+            if (status === 'error') setP2pError(detail ?? 'ERROR');
+          },
+          onMessage: handleP2PMessage,
+          onGuestDisconnected: () => {
+            clearLobbyLaunchTimer();
+            if (p2pLobbyRef.current) {
+              updateLobby(applyGuestDisconnect(p2pLobbyRef.current));
+            }
+            setP2pStatus('waiting');
+          },
+        },
+        initialCode,
+      );
+
+      if (code !== initialCode) {
+        setP2pRoomCode(code);
+        if (p2pLobbyRef.current) {
+          updateLobby({ ...p2pLobbyRef.current, roomCode: code });
+        }
+      }
     },
     [clearLobbyLaunchTimer, handleP2PMessage, updateLobby],
   );
 
   const handleJoinP2PRoom = useCallback(
-    (opts: {
-      roomCode: string;
-      guestName: string;
-      guestDeckIds: string[];
-      guestDeckName: string;
-    }) => {
+    (opts: { roomCode: string; guestName: string }) => {
       soundEngine.unlock();
       clearLobbyLaunchTimer();
       const normalized = normalizeRoomCode(opts.roomCode);
@@ -548,19 +552,17 @@ export function App() {
 
       const guestCharId = pickRandomCharacterId();
       const placeholderHostCharId = pickRandomCharacterId(guestCharId);
-      updateLobby({
-        roomCode: normalized,
-        deckPlayMode: 'random_all',
-        hostName: '...',
-        hostCharacterId: placeholderHostCharId,
-        hostDeckName: '',
-        hostReady: false,
-        guestConnected: false,
-        guestName: opts.guestName,
-        guestCharacterId: guestCharId,
-        guestDeckName: opts.guestDeckName,
-        guestReady: false,
-      });
+      const guestId = localGuestIdRef.current;
+
+      updateLobby(
+        createGuestConnectingLobby({
+          roomCode: normalized,
+          guestId,
+          guestName: opts.guestName,
+          guestCharacterId: guestCharId,
+          placeholderHostCharacterId: placeholderHostCharId,
+        }),
+      );
       setScreen('lobby');
 
       p2pManager.joinRoom(
@@ -573,14 +575,34 @@ export function App() {
           onMessage: handleP2PMessage,
         },
         {
+          guestId,
           guestName: opts.guestName,
-          guestDeckIds: opts.guestDeckIds,
-          guestDeckName: opts.guestDeckName,
           guestCharacterId: guestCharId,
         },
       );
     },
     [clearLobbyLaunchTimer, handleP2PMessage, updateLobby],
+  );
+
+  const handleGuestSelectDeck = useCallback(
+    (deck: { deckId: string; deckName: string; deckIds: string[] }) => {
+      if (p2pRole !== 'guest' || lobbyStartingDuel) return;
+      const current = p2pLobbyRef.current;
+      if (!current || !current.guestConnected || current.deckPlayMode !== 'decks') return;
+      updateLobby({
+        ...current,
+        guestDeckId: deck.deckId,
+        guestDeckName: deck.deckName,
+        guestReady: false,
+      });
+      p2pManager.send({
+        type: 'guest_deck_change',
+        deckId: deck.deckId,
+        deckName: deck.deckName,
+        deckIds: deck.deckIds,
+      });
+    },
+    [lobbyStartingDuel, p2pRole, updateLobby],
   );
 
   const handleToggleLobbyReady = useCallback(() => {
@@ -589,10 +611,7 @@ export function App() {
     soundEngine.playSfx('card_draw');
 
     if (p2pRole === 'host') {
-      const nextLobby: P2PLobbySnapshot = {
-        ...current,
-        hostReady: !current.hostReady,
-      };
+      const nextLobby = applyLobbyReadyToggle(current, 'host', !current.hostReady);
       updateLobby(nextLobby);
       if (nextLobby.guestConnected) {
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
@@ -600,7 +619,7 @@ export function App() {
       checkBothReadyAndLaunch(nextLobby);
     } else if (current.guestConnected) {
       const nextReady = !current.guestReady;
-      updateLobby({ ...current, guestReady: nextReady });
+      updateLobby(applyLobbyReadyToggle(current, 'guest', nextReady));
       p2pManager.send({ type: 'ready_toggle', ready: nextReady });
     }
   }, [checkBothReadyAndLaunch, lobbyStartingDuel, p2pRole, updateLobby]);
@@ -1110,8 +1129,10 @@ export function App() {
           p2pStatus={p2pStatus}
           p2pError={p2pError}
           lobby={p2pLobby}
+          customDecks={customDecks}
           startingDuel={lobbyStartingDuel}
           onToggleReady={handleToggleLobbyReady}
+          onGuestSelectDeck={handleGuestSelectDeck}
           onLeaveRoom={handleCancelP2P}
         />
       )}
