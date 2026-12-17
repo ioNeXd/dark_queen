@@ -2,7 +2,7 @@ name: Deploy DARK QUEEN to GitHub Pages
 
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'master']
   workflow_dispatch:
 
 permissions:
@@ -27,16 +27,18 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund
           else
-            npm install
+            npm install --no-audit --no-fund
           fi
       - name: Typecheck
         run: npm run lint
       - name: Run unit tests
-        run: npx --yes tsx --test src/game/engine.test.ts
+        run: npm test
       - name: Build static bundle
-        run: npm run build
+        run: |
+          npm run build
+          touch dist/.nojekyll
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
