@@ -781,7 +781,9 @@ function getPseudoMovesForPiece(state: GameState, from: Pos, piece: Piece): Lega
 
 /**
  * Returns ALL legal moves for a piece at `from`, including both classic chess
- * moves and card-enchanted moves, filtered for Sacred King safety.
+ * moves and card-enchanted moves.
+ * Note: Putting a King in Check triggers a warning and Blood damage, but does NOT
+ * lock the checked player into only defending the King (free tactical movement).
  */
 export function getLegalMovesForPiece(state: GameState, from: Pos): LegalMove[] {
   const piece = state.board[from.row]?.[from.col];
@@ -792,31 +794,42 @@ export function getLegalMovesForPiece(state: GameState, from: Pos): LegalMove[] 
 
   for (const move of pseudo) {
     const targetPiece = state.board[move.to.row][move.to.col];
-    // Sacred King Rule: cannot directly capture enemy King with an enchanted-only move
-    if (
-      targetPiece &&
-      targetPiece.type === 'king' &&
-      (move.kind === 'enchanted_capture' || move.kind === 'enchanted_move')
-    ) {
+    // Sacred King Rule: cannot directly capture the King off the board
+    if (targetPiece && targetPiece.type === 'king') {
       continue;
     }
-    // Classic chess never allows capturing the King directly either
-    if (targetPiece && targetPiece.type === 'king') continue;
-
-    // Simulate move to ensure own King is not left in check
-    const sim = cloneState(state);
-    sim.board[move.to.row][move.to.col] = sim.board[from.row][from.col];
-    sim.board[from.row][from.col] = null;
-    if (move.isEnPassant) {
-      const capRow = from.row;
-      sim.board[capRow][move.to.col] = null;
-    }
-    if (!isKingInCheck(sim, piece.color)) {
-      legal.push(move);
-    }
+    legal.push(move);
   }
 
   return legal;
+}
+
+/**
+ * Checks whether `color` has at least one move that leaves their King out of check.
+ * Used strictly to detect Checkmate (Era of the Crown) / Royal Bleed (Blood Decree)
+ * without restricting normal movement when in check.
+ */
+export function hasCheckEscapeMove(state: GameState, color: PlayerColor): boolean {
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = state.board[r][c];
+      if (!p || p.color !== color) continue;
+      const from = { row: r, col: c };
+      const moves = getLegalMovesForPiece(state, from);
+      for (const move of moves) {
+        const sim = cloneState(state);
+        sim.board[move.to.row][move.to.col] = sim.board[from.row][from.col];
+        sim.board[from.row][from.col] = null;
+        if (move.isEnPassant) {
+          sim.board[from.row][move.to.col] = null;
+        }
+        if (!isKingInCheck(sim, color)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 export function getAllLegalMovesForColor(state: GameState, color: PlayerColor): LegalMove[] {
@@ -1045,10 +1058,10 @@ function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): 
   if (state.winner) return;
   const enemy = oppositeColor(moverColor);
   const inCheck = isKingInCheck(state, enemy);
-  const enemyMoves = getAllLegalMovesForColor(state, enemy);
 
   if (inCheck) {
-    if (enemyMoves.length === 0) {
+    const canEscape = hasCheckEscapeMove(state, enemy);
+    if (!canEscape) {
       if (state.era === 'crown_era') {
         // Era da Coroa (Rounds 1..5): Checkmate wins immediately!
         state.players[enemy].hp = 0;
@@ -1446,10 +1459,6 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
           const p2 = next.board[secondPos.row][secondPos.col];
           next.board[targetPos.row][targetPos.col] = p2;
           next.board[secondPos.row][secondPos.col] = p1;
-          // Ensure swap doesn't expose own King
-          if (isKingInCheck(next, color)) {
-            return state;
-          }
         }
         break;
       }
@@ -1504,7 +1513,7 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
             const idx = actor.graveyard.indexOf(chosenType);
             if (idx < 0) break;
             actor.graveyard.splice(idx, 1);
-            const revived = makePiece(chosenType, color);
+            const revived = makePiece(chosenType, color, `rev_${next.seq}_${placed}`);
             if (eff.withShield) {
               revived.shieldCharges = 1;
               revived.shieldTurns = 2;
@@ -1523,7 +1532,7 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
       }
       case 'summon_piece': {
         if (targetPos) {
-          const summoned = makePiece(eff.pieceType, color);
+          const summoned = makePiece(eff.pieceType, color, `sum_${next.seq}`);
           if (eff.withShield) {
             summoned.shieldCharges = 1;
             summoned.shieldTurns = 2;
@@ -2009,7 +2018,7 @@ function resolveStartOfTurnDelayedEffects(state: GameState, color: PlayerColor):
             const gyIdx = actor.graveyard.indexOf(item.revivePieceType);
             if (spawnPos && gyIdx >= 0) {
               actor.graveyard.splice(gyIdx, 1);
-              const revived = makePiece(item.revivePieceType, color);
+              const revived = makePiece(item.revivePieceType, color, `vrev_${state.seq}`);
               if (item.effectKey === 'pale_queen_return') {
                 revived.shieldCharges = 1;
                 revived.shieldTurns = 2;
@@ -2071,7 +2080,7 @@ function resolveStartOfTurnDelayedEffects(state: GameState, color: PlayerColor):
             }
             let spawned = 0;
             for (const sq of spots) {
-              state.board[sq.row][sq.col] = makePiece('pawn', color);
+              state.board[sq.row][sq.col] = makePiece('pawn', color, `vsum_${state.seq}_${spawned}`);
               spawned += 1;
             }
             pushLog(state, {
@@ -2267,9 +2276,14 @@ function executePassTurn(state: GameState): GameState {
   // 3) Draw 1 card (or burn in the candle if hand has 8 cards!)
   drawCardsForPlayer(next, startingColor, GAME_BALANCE.drawCardsPerTurn);
 
+  // Update check status for the incoming player (warning only — never locks movement!)
+  if (!next.winner) {
+    next.status = isKingInCheck(next, startingColor) ? 'check' : 'playing';
+  }
+
   // If incoming player has zero legal moves (e.g. every piece shackled), allow post_move / pass
   const incomingMoves = getAllLegalMovesForColor(next, startingColor);
-  if (incomingMoves.length === 0 && !isKingInCheck(next, startingColor)) {
+  if (incomingMoves.length === 0) {
     next.turnPhase = 'post_move';
   }
 

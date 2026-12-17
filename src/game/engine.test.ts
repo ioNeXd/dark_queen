@@ -8,6 +8,7 @@ import {
   dispatchGameAction,
   getLegalMovesForPiece,
   getValidCardTargets,
+  isKingInCheck,
 } from './engine';
 
 test('Catalog integrity: exactly 52 unique cards & valid class decks', () => {
@@ -318,5 +319,106 @@ test('All 7 Vigil cards arm cleanly and awaken reliably on caster next turn', ()
     assert.equal(state.board[7][3]?.shieldCharges, 1);
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'pale_queen_supplication'));
   }
+});
+
+test('King in Check warns the player but does NOT lock movement to only defending the King', () => {
+  let state = createInitialGameState({ mode: 'local', seed: 202 });
+  // Clear board to set up a clean Check scenario: White Rook gives check to Black King on e8,
+  // while Black also has an unrelated pawn on a7 (row 1, col 0) and King can escape to d8/f8.
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      state.board[r][c] = null;
+    }
+  }
+  state.board[7][4] = {
+    id: 'w_king',
+    type: 'king',
+    color: 'white',
+    hasMoved: true,
+    shackledTurns: 0,
+    shieldCharges: 0,
+    shieldTurns: 0,
+    counterShackleTurns: 0,
+    counterShackleDuration: 0,
+    thornTurns: 0,
+    thornDamage: 0,
+    queenModeTurns: 0,
+    consecratedTurns: 0,
+  };
+  state.board[4][3] = {
+    id: 'w_rook',
+    type: 'rook',
+    color: 'white',
+    hasMoved: true,
+    shackledTurns: 0,
+    shieldCharges: 0,
+    shieldTurns: 0,
+    counterShackleTurns: 0,
+    counterShackleDuration: 0,
+    thornTurns: 0,
+    thornDamage: 0,
+    queenModeTurns: 0,
+    consecratedTurns: 0,
+  };
+  state.board[0][4] = {
+    id: 'b_king',
+    type: 'king',
+    color: 'black',
+    hasMoved: true,
+    shackledTurns: 0,
+    shieldCharges: 0,
+    shieldTurns: 0,
+    counterShackleTurns: 0,
+    counterShackleDuration: 0,
+    thornTurns: 0,
+    thornDamage: 0,
+    queenModeTurns: 0,
+    consecratedTurns: 0,
+  };
+  state.board[1][0] = {
+    id: 'b_pawn',
+    type: 'pawn',
+    color: 'black',
+    hasMoved: false,
+    shackledTurns: 0,
+    shieldCharges: 0,
+    shieldTurns: 0,
+    counterShackleTurns: 0,
+    counterShackleDuration: 0,
+    thornTurns: 0,
+    thornDamage: 0,
+    queenModeTurns: 0,
+    consecratedTurns: 0,
+  };
+
+  // White moves Rook d4 -> e4 giving Check to Black King on e8
+  state = dispatchGameAction(state, {
+    type: 'MOVE_PIECE',
+    from: { row: 4, col: 3 },
+    to: { row: 4, col: 4 },
+  });
+  assert.equal(state.status, 'check');
+  assert.equal(isKingInCheck(state, 'black'), true);
+
+  // Pass turn to Black -> status remains 'check' so Black is warned
+  state = dispatchGameAction(state, { type: 'PASS_TURN' });
+  assert.equal(state.turn, 'black');
+  assert.equal(state.status, 'check');
+
+  // Black's unrelated pawn on a7 (1,0) MUST still be allowed to move to a6 (2,0) or a5 (3,0)!
+  const pawnMoves = getLegalMovesForPiece(state, { row: 1, col: 0 });
+  assert.ok(
+    pawnMoves.some((m) => m.to.row === 2 && m.to.col === 0),
+    'Unrelated piece must still be movable while King is in check',
+  );
+
+  // Execute the unrelated pawn move while in check
+  state = dispatchGameAction(state, {
+    type: 'MOVE_PIECE',
+    from: { row: 1, col: 0 },
+    to: { row: 2, col: 0 },
+  });
+  assert.equal(state.board[2][0]?.type, 'pawn');
+  assert.equal(state.turnPhase, 'post_move');
 });
 

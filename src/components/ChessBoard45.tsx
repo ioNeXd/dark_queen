@@ -10,7 +10,7 @@
  */
 
 import React, { useMemo, useRef } from 'react';
-import { coordToAlgebraic, posEquals } from '../game/engine';
+import { coordToAlgebraic, isKingInCheck, posEquals } from '../game/engine';
 import { getDict } from '../i18n';
 import type {
   GameState,
@@ -82,6 +82,9 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
     }
     return s;
   }, [validCardTargets]);
+
+  const whiteKingInCheck = useMemo(() => isKingInCheck(state, 'white'), [state]);
+  const blackKingInCheck = useMemo(() => isKingInCheck(state, 'black'), [state]);
 
   const handleKeyDown = (e: React.KeyboardEvent, row: number, col: number) => {
     const dir = perspectiveColor === 'white' ? 1 : -1;
@@ -191,6 +194,10 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                   delayedOnSq.effectKey === 'center_offering');
 
               const isVfxHere = activeVfx && posEquals(activeVfx.pos, { row: r, col: c });
+              const isCheckedKingSquare =
+                piece?.type === 'king' &&
+                ((piece.color === 'white' && whiteKingInCheck) ||
+                  (piece.color === 'black' && blackKingInCheck));
 
               const algebraic = coordToAlgebraic({ row: r, col: c });
               const pieceLabel = piece
@@ -233,6 +240,9 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                       : '',
                     isFirstCardTarget
                       ? 'bg-[#452B19] ring-2 ring-inset ring-[#F6DE8D] z-20'
+                      : '',
+                    isCheckedKingSquare && !isSelected
+                      ? 'ring-2 ring-inset ring-[#FF4D4D] bg-[#4A1018]/85 shadow-[inset_0_0_18px_rgba(224,82,82,0.75)] z-10'
                       : '',
                     isCardTarget
                       ? 'ring-2 ring-inset ring-[#D4AF37] bg-[#302614]/95 cursor-crosshair hover:bg-[#44361A]'
@@ -335,6 +345,16 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                     >
                       <WoodcutChessPiece type={piece.type} color={piece.color} piece={piece} />
                     </div>
+                  )}
+
+                  {/* King in Check Danger Indicator (Warning only — free movement remains active) */}
+                  {isCheckedKingSquare && (
+                    <span
+                      className="pointer-events-none absolute top-0.5 right-0.5 z-30 px-1 py-0.2 bg-[#7A1118]/95 border border-[#FF6B6B] text-[#FFE4E6] text-[8px] font-display font-bold uppercase tracking-wider rounded-[2px] animate-pulse shadow-[0_0_8px_rgba(224,82,82,0.9)]"
+                      aria-hidden="true"
+                    >
+                      ⚠
+                    </span>
                   )}
 
                   {/* Legal Move Indicators: Classic vs Enchanted */}

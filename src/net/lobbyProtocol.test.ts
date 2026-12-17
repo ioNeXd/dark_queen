@@ -232,3 +232,68 @@ test('Guest disconnecting returns Host lobby cleanly to waiting state for next c
   assert.equal(lobby.hostReady, true, 'Host keeps their own ready preference');
   assert.equal(isLobbyReadyToLaunch(lobby), false);
 });
+
+test('Multi-turn P2P sync: MOVE_PIECE + PASS_TURN stays identical on Host (White) and Challenger (Black)', () => {
+  const seed = 777123;
+  let hostState = createInitialGameState({
+    mode: 'p2p',
+    deckPlayMode: 'random_all',
+    seed,
+    whiteName: 'HOST',
+    blackName: 'CHALLENGER',
+    whiteCharacterId: 'oracle',
+    blackCharacterId: 'widow',
+    whiteDeckIds: [...ALL_52_CARD_IDS],
+    blackDeckIds: [...ALL_52_CARD_IDS],
+  });
+  let guestState = createInitialGameState({
+    mode: 'p2p',
+    deckPlayMode: 'random_all',
+    seed,
+    whiteName: 'HOST',
+    blackName: 'CHALLENGER',
+    whiteCharacterId: 'oracle',
+    blackCharacterId: 'widow',
+    whiteDeckIds: [...ALL_52_CARD_IDS],
+    blackDeckIds: [...ALL_52_CARD_IDS],
+  });
+
+  const actions = [
+    { type: 'MOVE_PIECE' as const, from: { row: 6, col: 4 }, to: { row: 4, col: 4 } },
+    { type: 'PASS_TURN' as const },
+    { type: 'MOVE_PIECE' as const, from: { row: 1, col: 4 }, to: { row: 3, col: 4 } },
+    { type: 'PASS_TURN' as const },
+  ];
+
+  // Simulate monotonic network sequence guard (1, 2, 3, 4)
+  let hostLastRecv = -1;
+  let guestLastRecv = -1;
+  let hostOutbound = 0;
+  let guestOutbound = 0;
+
+  for (let i = 0; i < actions.length; i++) {
+    const act = actions[i];
+    const isHostTurn = hostState.turn === 'white';
+    if (isHostTurn) {
+      hostState = dispatchGameAction(hostState, act);
+      const seq = ++hostOutbound;
+      assert.ok(seq > guestLastRecv, 'Guest must never drop Host PASS_TURN or MOVE_PIECE');
+      guestLastRecv = seq;
+      guestState = dispatchGameAction(guestState, act);
+    } else {
+      guestState = dispatchGameAction(guestState, act);
+      const seq = ++guestOutbound;
+      assert.ok(seq > hostLastRecv, 'Host must never drop Challenger PASS_TURN or MOVE_PIECE');
+      hostLastRecv = seq;
+      hostState = dispatchGameAction(hostState, act);
+    }
+  }
+
+  assert.equal(hostState.turn, 'white');
+  assert.equal(guestState.turn, 'white');
+  assert.equal(hostState.roundNumber, 2);
+  assert.equal(guestState.roundNumber, 2);
+  assert.deepEqual(hostState.board, guestState.board);
+  assert.deepEqual(hostState.players.white.hand, guestState.players.white.hand);
+  assert.deepEqual(hostState.players.black.hand, guestState.players.black.hand);
+});

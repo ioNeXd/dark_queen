@@ -20,6 +20,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TarotCardView } from './components/TarotCardView';
 import { TutorialModal } from './components/TutorialModal';
 import { WaitingRoom } from './components/WaitingRoom';
+import { P2PLogPanel } from './components/P2PLogPanel';
 import { WoodcutChessPiece, WoodcutSvgDefs } from './components/WoodcutArt';
 import { GAME_BALANCE } from './config/balance';
 import { ALL_52_CARD_IDS, getCardById } from './data/cards';
@@ -33,6 +34,7 @@ import {
   getEligibleGraveyardTypes,
   getLegalMovesForPiece,
   getValidCardTargets,
+  isKingInCheck,
   oppositeColor,
   posEquals,
 } from './game/engine';
@@ -69,6 +71,7 @@ import {
   type P2PMessage,
   type P2PStatus,
 } from './net/p2p';
+import { p2pDiagnostics } from './net/p2pDiagnostics';
 
 const PREFS_KEY = 'dark_queen_prefs_v1';
 const DECKS_KEY = 'dark_queen_custom_decks_v1';
@@ -125,6 +128,7 @@ export function App() {
 
   const [screen, setScreen] = useState<'title' | 'lobby' | 'playing' | 'gameover'>('title');
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const gameStateRef = useRef<GameState | null>(null);
   const [localColor, setLocalColor] = useState<PlayerColor>('white');
 
   // Modals & Drawers
@@ -182,6 +186,8 @@ export function App() {
   const launchTimerRef = useRef<number | null>(null);
   const hostP2PConfigRef = useRef<HostRoomConfig | null>(null);
   const guestDeckIdsRef = useRef<string[]>([...ALL_52_CARD_IDS]);
+  const lastMatchInitPayloadRef = useRef<P2PMatchInitPayload | null>(null);
+  const lastJoinAttemptRef = useRef<{ roomCode: string; guestName: string } | null>(null);
   const localGuestIdRef = useRef<string>(
     `guest-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
@@ -217,6 +223,11 @@ export function App() {
   useEffect(() => {
     document.body.dataset.state = showPause ? 'paused' : screen;
   }, [screen, showPause]);
+
+  // Keep gameStateRef synchronized for side-effect-safe P2P action dispatch
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
 
   // Determine active board perspective:
   // - Bot / P2P: fixed to localColor
@@ -303,6 +314,8 @@ export function App() {
   const bootP2PMatch = useCallback(
     (payload: P2PMatchInitPayload, myColor: PlayerColor) => {
       soundEngine.unlock();
+      p2pManager.resetSeq();
+      lastMatchInitPayloadRef.current = payload;
       const initial = createInitialGameState({
         seed: payload.seed,
         mode: 'p2p',
@@ -315,6 +328,7 @@ export function App() {
         blackDeckIds: payload.blackDeckIds,
       });
       lastProcessedSeqRef.current = 0;
+      gameStateRef.current = initial;
       setLocalColor(myColor);
       setGameState(initial);
       setScreen('playing');
@@ -365,6 +379,13 @@ export function App() {
           guestDeckIdsRef.current,
           Date.now() & 0x7fffffff,
         );
+        p2pDiagnostics.log(
+          'ok',
+          'lobby',
+          'MATCH_INIT_SENT',
+          `Ambos prontos (2/2)! Enviando início da partida (seed=${payload.seed}, modo=${payload.deckPlayMode}).`,
+          `Both ready (2/2)! Sending match init (seed=${payload.seed}, mode=${payload.deckPlayMode}).`,
+        );
         p2pManager.send({ type: 'match_init', payload });
         setLobbyStartingDuel(false);
         bootP2PMatch(payload, 'white');
@@ -377,6 +398,7 @@ export function App() {
   const handleP2PMessage = useCallback(
     (msg: P2PMessage) => {
       if (msg.type === 'hello') {
+        if (p2pManager.role !== 'host') return;
         const hostCfg = hostP2PConfigRef.current;
         const current = p2pLobbyRef.current;
         if (!hostCfg || !current) return;
@@ -395,11 +417,26 @@ export function App() {
         guestDeckIdsRef.current = guestDeckIds;
         updateLobby(nextLobby);
         setP2pError(null);
+        if (!isDuplicate) {
+          p2pDiagnostics.log(
+            'ok',
+            'handshake',
+            'GUEST_ACCEPTED',
+            `Desafiante "${nextLobby.guestName}" entrou na sala (Pretas). Enviando regras (${nextLobby.deckPlayMode}).`,
+            `Challenger "${nextLobby.guestName}" joined (Black). Sending rules (${nextLobby.deckPlayMode}).`,
+          );
+          soundEngine.playSfx('card_draw');
+        } else {
+          p2pDiagnostics.log(
+            'info',
+            'handshake',
+            'HELLO_DUPLICATE_ACK',
+            'Reenvio de hello do mesmo Desafiante — reenviando lobby_state sem alterar Pronto.',
+            'Duplicate hello retry from same Challenger — re-sending lobby_state without resetting Ready.',
+          );
+        }
         // Always reply with authoritative Host lobby_state so Guest's hello-retry stops immediately
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
-        if (!isDuplicate) {
-          soundEngine.playSfx('card_draw');
-        }
         return;
       }
 
@@ -419,10 +456,26 @@ export function App() {
           },
           guestDeckIdsRef.current,
         );
-        if (!accepted) return;
+        if (!accepted) {
+          p2pDiagnostics.log(
+            'warn',
+            'lobby',
+            'GUEST_DECK_REJECTED',
+            'Troca de baralho do Desafiante recusada pelo Anfitrião (modo Sem Baralho ou baralho inválido).',
+            'Challenger deck change rejected by Host (random_all mode or invalid deck).',
+          );
+          return;
+        }
         guestDeckIdsRef.current = guestDeckIds;
         updateLobby(nextLobby);
         clearLobbyLaunchTimer();
+        p2pDiagnostics.log(
+          'info',
+          'lobby',
+          'GUEST_DECK_UPDATED',
+          `Desafiante escolheu o baralho "${nextLobby.guestDeckName}".`,
+          `Challenger selected deck "${nextLobby.guestDeckName}".`,
+        );
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
         return;
       }
@@ -441,6 +494,13 @@ export function App() {
         if (!current || !current.guestConnected) return;
         const nextLobby = applyLobbyReadyToggle(current, 'guest', msg.ready);
         updateLobby(nextLobby);
+        p2pDiagnostics.log(
+          'info',
+          'lobby',
+          'GUEST_READY_TOGGLE',
+          `Desafiante marcou: ${msg.ready ? 'PRONTO' : 'NÃO PRONTO'}.`,
+          `Challenger toggled Ready: ${msg.ready ? 'READY' : 'NOT READY'}.`,
+        );
         p2pManager.send({ type: 'lobby_state', lobby: nextLobby });
         soundEngine.playSfx('card_draw');
         checkBothReadyAndLaunch(nextLobby);
@@ -450,12 +510,26 @@ export function App() {
       if (msg.type === 'leave_lobby') {
         clearLobbyLaunchTimer();
         if (p2pManager.role === 'host') {
+          p2pDiagnostics.log(
+            'warn',
+            'lobby',
+            'GUEST_LEFT',
+            'O Desafiante saiu da sala de espera.',
+            'Challenger left the waiting room.',
+          );
           const current = p2pLobbyRef.current;
           if (current) {
             updateLobby(applyGuestDisconnect(current));
           }
           setP2pStatus('waiting');
         } else {
+          p2pDiagnostics.log(
+            'error',
+            'lobby',
+            'HOST_LEFT',
+            'O Anfitrião encerrou a sala de espera.',
+            'The Host closed the waiting room.',
+          );
           setP2pStatus('closed');
           setP2pError('HOST_LEFT');
         }
@@ -464,12 +538,42 @@ export function App() {
 
       if (msg.type === 'match_init' || msg.type === 'rematch_request') {
         clearLobbyLaunchTimer();
-        bootP2PMatch(msg.payload, p2pManager.role === 'host' ? 'white' : 'black');
+        const myColor = p2pManager.role === 'host' ? 'white' : 'black';
+        p2pDiagnostics.log(
+          'ok',
+          'sync',
+          msg.type === 'rematch_request' ? 'REMATCH_BOOT' : 'MATCH_BOOT',
+          `Partida sincronizada iniciada como ${myColor === 'white' ? 'Brancas (Anfitrião)' : 'Pretas (Desafiante)'} (seed=${msg.payload.seed}).`,
+          `Synchronized match started as ${myColor === 'white' ? 'White (Host)' : 'Black (Challenger)'} (seed=${msg.payload.seed}).`,
+        );
+        bootP2PMatch(msg.payload, myColor);
         return;
       }
 
       if (msg.type === 'action') {
-        setGameState((prev) => (prev ? dispatchGameAction(prev, msg.action) : prev));
+        setGameState((prev) => {
+          if (!prev) return prev;
+          const next = dispatchGameAction(prev, msg.action);
+          if (next === prev) {
+            p2pDiagnostics.log(
+              'warn',
+              'sync',
+              'ACTION_REJECTED',
+              `Ação remota #${msg.seq} (${msg.action.type}) não alterou o estado local (turno=${prev.turn}, fase=${prev.turnPhase}).`,
+              `Remote action #${msg.seq} (${msg.action.type}) did not change local state (turn=${prev.turn}, phase=${prev.turnPhase}).`,
+            );
+            return prev;
+          }
+          p2pDiagnostics.log(
+            'info',
+            'sync',
+            'ACTION_APPLIED',
+            `Ação remota aplicada (#${msg.seq}: ${msg.action.type}) → turno=${next.turn}, rodada=${next.roundNumber}.`,
+            `Remote action applied (#${msg.seq}: ${msg.action.type}) → turn=${next.turn}, round=${next.roundNumber}.`,
+          );
+          gameStateRef.current = next;
+          return next;
+        });
       }
     },
     [bootP2PMatch, checkBothReadyAndLaunch, clearLobbyLaunchTimer, updateLobby],
@@ -484,6 +588,7 @@ export function App() {
     }) => {
       soundEngine.unlock();
       clearLobbyLaunchTimer();
+      p2pDiagnostics.clear();
       setP2pError(null);
       setP2pRole('host');
 
@@ -549,6 +654,10 @@ export function App() {
       setP2pError(null);
       setP2pRole('guest');
       setP2pRoomCode(normalized);
+      if (lastJoinAttemptRef.current?.roomCode !== normalized) {
+        p2pDiagnostics.clear();
+      }
+      lastJoinAttemptRef.current = { roomCode: normalized, guestName: opts.guestName };
 
       const guestCharId = pickRandomCharacterId();
       const placeholderHostCharId = pickRandomCharacterId(guestCharId);
@@ -624,6 +733,12 @@ export function App() {
     }
   }, [checkBothReadyAndLaunch, lobbyStartingDuel, p2pRole, updateLobby]);
 
+  const handleRetryJoinP2P = useCallback(() => {
+    const last = lastJoinAttemptRef.current;
+    if (!last) return;
+    handleJoinP2PRoom(last);
+  }, [handleJoinP2PRoom]);
+
   const handleCancelP2P = useCallback(() => {
     clearLobbyLaunchTimer();
     p2pManager.disconnect();
@@ -631,6 +746,11 @@ export function App() {
     setP2pRoomCode('');
     setP2pError(null);
     updateLobby(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('room=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('room');
+      window.history.replaceState({}, '', url.toString());
+    }
     setScreen((prev) => (prev === 'lobby' ? 'title' : prev));
   }, [clearLobbyLaunchTimer, updateLobby]);
 
@@ -638,15 +758,15 @@ export function App() {
   const commitLocalAction = useCallback(
     (action: GameAction) => {
       soundEngine.unlock();
-      setGameState((prev) => {
-        if (!prev) return prev;
-        const next = dispatchGameAction(prev, action);
-        if (next === prev) return prev;
-        if (prev.mode === 'p2p') {
-          p2pManager.sendAction(next.seq, action);
-        }
-        return next;
-      });
+      const prev = gameStateRef.current;
+      if (!prev) return;
+      const next = dispatchGameAction(prev, action);
+      if (next === prev) return;
+      gameStateRef.current = next;
+      setGameState(next);
+      if (prev.mode === 'p2p') {
+        p2pManager.sendAction(action);
+      }
     },
     [],
   );
@@ -1063,17 +1183,19 @@ export function App() {
 
   const handlePlayAgain = () => {
     if (gameState?.mode === 'p2p') {
+      const whiteChar = pickRandomCharacterId();
+      const blackChar = pickRandomCharacterId(whiteChar);
+      const prevPayload = lastMatchInitPayloadRef.current;
       const payload: P2PMatchInitPayload = {
         seed: Date.now() & 0x7fffffff,
         deckPlayMode: gameState.deckPlayMode,
         whiteName: gameState.players.white.displayName,
         blackName: gameState.players.black.displayName,
-        whiteCharacterId: pickRandomCharacterId(),
-        blackCharacterId: pickRandomCharacterId(),
-        whiteDeckIds: [...ALL_52_CARD_IDS],
-        blackDeckIds: [...ALL_52_CARD_IDS],
+        whiteCharacterId: whiteChar,
+        blackCharacterId: blackChar,
+        whiteDeckIds: prevPayload?.whiteDeckIds ? [...prevPayload.whiteDeckIds] : [...ALL_52_CARD_IDS],
+        blackDeckIds: prevPayload?.blackDeckIds ? [...prevPayload.blackDeckIds] : [...ALL_52_CARD_IDS],
       };
-      p2pManager.resetSeq();
       p2pManager.send({ type: 'rematch_request', payload });
       bootP2PMatch(payload, localColor);
       return;
@@ -1133,6 +1255,7 @@ export function App() {
           startingDuel={lobbyStartingDuel}
           onToggleReady={handleToggleLobbyReady}
           onGuestSelectDeck={handleGuestSelectDeck}
+          onRetryJoin={p2pRole === 'guest' ? handleRetryJoinP2P : undefined}
           onLeaveRoom={handleCancelP2P}
         />
       )}
@@ -1173,9 +1296,19 @@ export function App() {
                       GAME_BALANCE.checkmateEraRounds - gameState.roundNumber + 1,
                     )})`}
               </span>
-              {gameState.status === 'check' && (
-                <span className="px-2 py-0.5 bg-[#311115] border border-[#E05252] text-[#F4EFE6] font-display text-[10px] font-bold uppercase tracking-widest rounded-[2px]">
+              {(gameState.status === 'check' ||
+                isKingInCheck(gameState, perspectiveColor) ||
+                isKingInCheck(gameState, opponentColor)) && (
+                <span
+                  data-testid="check-hud-badge"
+                  className="px-2 py-0.5 bg-[#3B1015] border border-[#FF5A5A] text-[#FFE4E6] font-display text-[10px] font-bold uppercase tracking-widest rounded-[2px] animate-pulse"
+                >
                   {t.hud.checkBanner}
+                </span>
+              )}
+              {gameState.mode === 'p2p' && (p2pStatus === 'closed' || p2pStatus === 'error') && (
+                <span className="px-2 py-0.5 bg-[#2B1215] border border-[#C23B3B] text-[#F09A9A] font-display text-[10px] font-bold uppercase tracking-wider rounded-[2px]">
+                  {t.p2p.disconnected}
                 </span>
               )}
             </div>
@@ -1253,6 +1386,26 @@ export function App() {
             />
 
             <div className="relative w-full max-w-[1380px] mx-auto px-2 sm:px-4 flex items-center justify-center flex-1 min-h-0">
+              {/* Non-blocking King-in-Check Warning Strip (reminds player movement stays free!) */}
+              {!gameState.winner &&
+                (isKingInCheck(gameState, perspectiveColor) ||
+                  isKingInCheck(gameState, opponentColor)) && (
+                  <div
+                    role="status"
+                    data-testid="king-check-warning"
+                    className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-30 px-3 py-1 bg-[#2C0B10]/95 border border-[#FF5A5A]/85 rounded-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.85)] text-[11px] font-medium text-[#FFE4E6] whitespace-nowrap max-w-[92vw] truncate"
+                  >
+                    <span className="font-display font-bold text-[#FF8A8A] mr-1.5">
+                      {t.hud.checkBanner}
+                    </span>
+                    <span>
+                      {isKingInCheck(gameState, perspectiveColor)
+                        ? t.hud.checkFreeMoveHint
+                        : t.hud.enemyCheckHint}
+                    </span>
+                  </div>
+                )}
+
               {/* Center Board Stage */}
               <div className="relative flex flex-col items-center justify-center">
                 <ChessBoard45
@@ -1524,6 +1677,16 @@ export function App() {
                 >
                   {t.pause.exitToMenu}
                 </button>
+                {gameState.mode === 'p2p' && (
+                  <div className="pt-2 text-left">
+                    <P2PLogPanel
+                      locale={prefs.locale}
+                      role={p2pRole}
+                      roomCode={p2pRoomCode}
+                      p2pStatus={p2pStatus}
+                    />
+                  </div>
+                )}
               </div>
             </div>
           )}

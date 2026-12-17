@@ -13,6 +13,7 @@ import { getDict, pickText } from '../i18n';
 import { buildInviteUrl, type P2PLobbySnapshot, type P2PStatus } from '../net/p2p';
 import type { CustomDeck, Locale } from '../game/types';
 import { DarkQueenCrownLogo } from './WoodcutArt';
+import { P2PLogPanel } from './P2PLogPanel';
 
 interface WaitingRoomProps {
   locale: Locale;
@@ -24,6 +25,7 @@ interface WaitingRoomProps {
   startingDuel: boolean;
   onToggleReady: () => void;
   onGuestSelectDeck: (deck: { deckId: string; deckName: string; deckIds: string[] }) => void;
+  onRetryJoin?: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -37,6 +39,7 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
   startingDuel,
   onToggleReady,
   onGuestSelectDeck,
+  onRetryJoin,
   onLeaveRoom,
 }) => {
   const t = getDict(locale);
@@ -100,10 +103,20 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
         ? 'O anfitrião fechou a sala de espera.'
         : 'The host closed the waiting room.';
     }
-    if (err === 'CONNECTION_TIMEOUT') {
+    if (err === 'CONNECTION_TIMEOUT' || err === 'HANDSHAKE_TIMEOUT') {
       return isPt
-        ? 'Tempo esgotado ao conectar. Confirme se a sala está aberta e tente novamente.'
-        : 'Connection timed out. Make sure the room is open and try again.';
+        ? 'Tempo esgotado ao conectar. Confirme se o anfitrião está com a sala aberta e tente novamente.'
+        : 'Connection timed out. Make sure the host room is open and try again.';
+    }
+    if (err === 'ICE_FAILED') {
+      return isPt
+        ? 'Falha de rede P2P (NAT/Firewall). Tente novamente ou troque de rede.'
+        : 'P2P network traversal failed (NAT/Firewall). Try again or switch networks.';
+    }
+    if (err === 'network' || err === 'server-error' || err === 'socket-error') {
+      return isPt
+        ? 'Servidor de sinalização P2P indisponível no momento. Tente novamente em instantes.'
+        : 'P2P signaling server temporarily unavailable. Please try again in a moment.';
     }
     return `${t.p2p.connectionError} (${err})`;
   };
@@ -114,28 +127,54 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
         ? 'Ambos prontos! Iniciando o duelo...'
         : 'Both players ready! Starting the duel...';
     }
+    if (p2pStatus === 'error') {
+      return role === 'guest'
+        ? isPt
+          ? `Não foi possível entrar na sala ${lobby.roomCode} como Desafiante.`
+          : `Could not join room ${lobby.roomCode} as Challenger.`
+        : isPt
+          ? 'Erro ao manter a sala aberta na rede P2P.'
+          : 'Error keeping the room open on the P2P network.';
+    }
+    if (p2pStatus === 'closed') {
+      return role === 'guest'
+        ? isPt
+          ? 'Conexão com o Anfitrião encerrada.'
+          : 'Connection to the Host was closed.'
+        : isPt
+          ? 'Conexão encerrada.'
+          : 'Connection closed.';
+    }
+    if (role === 'guest') {
+      if (p2pStatus === 'connecting') {
+        return isPt
+          ? `Conectando à sala ${lobby.roomCode} como Desafiante (Pretas)...`
+          : `Connecting to room ${lobby.roomCode} as Challenger (Black)...`;
+      }
+      if (!lobby.guestConnected) {
+        return isPt
+          ? 'Conectado! Recebendo regras e estado da sala do Anfitrião...'
+          : 'Connected! Receiving rules and lobby state from the Host...';
+      }
+      return isPt
+        ? 'Você entrou como Desafiante (Pretas)! Ambos devem clicar em ESTOU PRONTO para começar.'
+        : 'Joined as Challenger (Black)! Both players must click READY to start.';
+    }
+    // Host status messages
     if (p2pStatus === 'creating') {
       return isPt
-        ? 'Abrindo sala na rede P2P...'
-        : 'Opening room on the P2P network...';
-    }
-    if (p2pStatus === 'connecting') {
-      return isPt
-        ? `Conectando à sala ${lobby.roomCode}...`
-        : `Connecting to room ${lobby.roomCode}...`;
+        ? 'Abrindo sala como Anfitrião (Brancas) na rede P2P...'
+        : 'Opening room as Host (White) on the P2P network...';
     }
     if (p2pStatus === 'waiting' || !lobby.guestConnected) {
       return isPt
-        ? 'Sala aberta! Passe o código abaixo ao seu amigo e aguarde ele entrar.'
-        : 'Room open! Share the code below with your friend and wait for them to join.';
+        ? 'Sala aberta! Passe o código abaixo ao seu amigo e aguarde o Desafiante entrar.'
+        : 'Room open! Share the code below with your friend and wait for the Challenger to join.';
     }
     if (p2pStatus === 'connected') {
       return isPt
-        ? 'Adversário na sala! Ambos devem clicar em ESTOU PRONTO para começar.'
-        : 'Opponent joined! Both players must click READY to start.';
-    }
-    if (p2pStatus === 'closed') {
-      return isPt ? 'Conexão encerrada.' : 'Connection closed.';
+        ? 'Desafiante na sala! Ambos devem clicar em ESTOU PRONTO para começar.'
+        : 'Challenger joined! Both players must click READY to start.';
     }
     return isPt ? 'Aguardando conexão...' : 'Waiting for connection...';
   })();
@@ -173,6 +212,22 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
           <span className="font-display text-xs sm:text-sm uppercase tracking-widest text-[#DED8CC]">
             {isPt ? 'Sala de Espera' : 'Waiting Room'}
           </span>
+          <span
+            data-testid="waiting-room-role-badge"
+            className={`hidden sm:inline-block px-2 py-0.5 text-[10px] font-display font-bold uppercase tracking-wider rounded-[2px] border ${
+              role === 'host'
+                ? 'bg-[#211B11] border-[#E8C96B]/60 text-[#F6DE8D]'
+                : 'bg-[#241216] border-[#E59898]/60 text-[#F3B4B4]'
+            }`}
+          >
+            {role === 'host'
+              ? isPt
+                ? 'Anfitrião · Brancas'
+                : 'Host · White'
+              : isPt
+                ? 'Desafiante · Pretas'
+                : 'Challenger · Black'}
+          </span>
         </div>
 
         <button
@@ -203,20 +258,36 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleCopy('code')}
-                className="px-3.5 py-2 min-h-[38px] bg-[#181620] hover:bg-[#23202E] border border-[#D4AF37]/50 text-[#F4EFE6] font-display text-xs font-semibold uppercase tracking-wider rounded-[3px] cursor-pointer"
-              >
-                {copiedType === 'code' ? t.p2p.copied : t.p2p.copyCode}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleCopy('link')}
-                className="px-3.5 py-2 min-h-[38px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-xs font-bold uppercase tracking-wider rounded-[3px] cursor-pointer"
-              >
-                {copiedType === 'link' ? t.p2p.copied : t.p2p.copyInvite}
-              </button>
+              {role === 'host' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('code')}
+                    className="px-3.5 py-2 min-h-[38px] bg-[#181620] hover:bg-[#23202E] border border-[#D4AF37]/50 text-[#F4EFE6] font-display text-xs font-semibold uppercase tracking-wider rounded-[3px] cursor-pointer"
+                  >
+                    {copiedType === 'code' ? t.p2p.copied : t.p2p.copyCode}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy('link')}
+                    className="px-3.5 py-2 min-h-[38px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-xs font-bold uppercase tracking-wider rounded-[3px] cursor-pointer"
+                  >
+                    {copiedType === 'link' ? t.p2p.copied : t.p2p.copyInvite}
+                  </button>
+                </>
+              ) : (
+                (p2pStatus === 'error' || p2pStatus === 'closed') &&
+                onRetryJoin && (
+                  <button
+                    type="button"
+                    data-testid="retry-join-btn"
+                    onClick={onRetryJoin}
+                    className="px-3.5 py-2 min-h-[38px] bg-[#D4AF37] hover:bg-[#E8C96B] text-[#08080A] font-display text-xs font-bold uppercase tracking-wider rounded-[3px] cursor-pointer"
+                  >
+                    {isPt ? 'Tentar Novamente' : 'Retry Connection'}
+                  </button>
+                )
+              )}
             </div>
           </div>
 
@@ -264,7 +335,11 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                   {role === 'host' ? (isPt ? ' (Você)' : ' (You)') : ''}
                 </div>
                 <div className="font-display text-lg font-bold tracking-wider uppercase text-[#F4EFE6] truncate">
-                  {lobby.hostName}
+                  {role === 'guest' && !lobby.guestConnected
+                    ? isPt
+                      ? 'Conectando...'
+                      : 'Connecting...'
+                    : lobby.hostName}
                 </div>
                 <div className="text-[11px] text-[#A29BA8] truncate">
                   {lobby.deckPlayMode === 'random_all'
@@ -390,23 +465,32 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
               </>
             ) : (
               <div className="h-full min-h-[112px] flex flex-col items-center justify-center text-center gap-1.5 py-2">
-                <div className="text-[10px] font-display uppercase tracking-widest text-[#9E978E]">
+                <div className="text-[10px] font-display uppercase tracking-widest text-[#E59898]">
                   {isPt ? 'Pretas · Desafiante' : 'Black · Challenger'}
+                  {role === 'guest' ? (isPt ? ' (Você)' : ' (You)') : ''}
                 </div>
                 <div className="font-display text-sm font-semibold text-[#C8C2B6]">
-                  {p2pStatus === 'connecting'
-                    ? isPt
-                      ? 'Entrando na sala...'
-                      : 'Entering room...'
+                  {role === 'guest'
+                    ? p2pStatus === 'error' || p2pStatus === 'closed'
+                      ? isPt
+                        ? `${lobby.guestName} · Desconectado`
+                        : `${lobby.guestName} · Disconnected`
+                      : isPt
+                        ? `${lobby.guestName} · Entrando na sala...`
+                        : `${lobby.guestName} · Entering room...`
                     : isPt
-                      ? 'Aguardando jogador entrar...'
-                      : 'Waiting for player to join...'}
+                      ? 'Aguardando desafiante entrar...'
+                      : 'Waiting for challenger to join...'}
                 </div>
                 <div className="text-[11px] text-[#857F8D]">
                   {role === 'guest'
-                    ? isPt
-                      ? `Conectando ao anfitrião da sala ${lobby.roomCode}...`
-                      : `Connecting to room ${lobby.roomCode} host...`
+                    ? p2pStatus === 'error' || p2pStatus === 'closed'
+                      ? isPt
+                        ? 'Clique em "Tentar Novamente" ou verifique o código.'
+                        : 'Click "Retry Connection" or verify the room code.'
+                      : isPt
+                        ? `Conectando ao anfitrião da sala ${lobby.roomCode}...`
+                        : `Connecting to room ${lobby.roomCode} host...`
                     : isPt
                       ? `Envie o código ${lobby.roomCode} para seu amigo`
                       : `Send code ${lobby.roomCode} to your friend`}
@@ -473,6 +557,14 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                   : '✓ Ready Up'}
           </button>
         </section>
+
+        {/* Live P2P Diagnostic Logs (auto-opens on error, copyable for troubleshooting) */}
+        <P2PLogPanel
+          locale={locale}
+          role={role}
+          roomCode={lobby.roomCode}
+          p2pStatus={p2pStatus}
+        />
       </div>
 
       {/* Footer note */}
