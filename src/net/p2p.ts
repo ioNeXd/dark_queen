@@ -78,27 +78,6 @@ const PEER_OPTIONS = {
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
       { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:stun.relay.metered.ca:80' },
-      {
-        urls: 'turn:standard.relay.metered.ca:80',
-        username: 'e8dd65b92f6dde54a4f1b43e',
-        credential: '1lQ8oM0Q0k3W+V8w',
-      },
-      {
-        urls: 'turn:standard.relay.metered.ca:80?transport=tcp',
-        username: 'e8dd65b92f6dde54a4f1b43e',
-        credential: '1lQ8oM0Q0k3W+V8w',
-      },
-      {
-        urls: 'turn:standard.relay.metered.ca:443',
-        username: 'e8dd65b92f6dde54a4f1b43e',
-        credential: '1lQ8oM0Q0k3W+V8w',
-      },
-      {
-        urls: 'turns:standard.relay.metered.ca:443?transport=tcp',
-        username: 'e8dd65b92f6dde54a4f1b43e',
-        credential: '1lQ8oM0Q0k3W+V8w',
-      },
     ],
   },
 };
@@ -487,6 +466,37 @@ export class P2PRoomManager {
       markHostWaiting();
     });
 
+    // Keep Host PeerJS signaling & Cloud WSS Relay alive when returning from background tab (e.g. sharing invite on WhatsApp/Discord)
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (document.visibilityState !== 'visible' || this.intentionallyClosed) return;
+        if (this.relay) {
+          this.relay.ensureConnected();
+        }
+        const activePeer = this.peer;
+        if (
+          activePeer &&
+          !activePeer.destroyed &&
+          activePeer.disconnected &&
+          this.activeTransport === 'none'
+        ) {
+          p2pDiagnostics.log(
+            'info',
+            'peer',
+            'SIGNALING_WAKE_RECONNECT',
+            'Aba reativada — reconectando sinalização PeerJS...',
+            'Tab resumed — reconnecting PeerJS signaling...',
+          );
+          try {
+            activePeer.reconnect();
+          } catch {
+            /* relay remains active */
+          }
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
+
     if (isRelayForcedByQuery()) {
       p2pDiagnostics.log(
         'info',
@@ -501,34 +511,6 @@ export class P2PRoomManager {
     const peerId = `${PEER_PREFIX}${this.roomCode}`;
     const peer = new Peer(peerId, PEER_OPTIONS);
     this.peer = peer;
-
-    // Keep Host PeerJS signaling alive when returning from background tab (e.g. after sharing invite on WhatsApp/Discord)
-    if (typeof document !== 'undefined') {
-      this.visibilityListener = () => {
-        if (
-          document.visibilityState === 'visible' &&
-          this.peer === peer &&
-          !this.intentionallyClosed &&
-          !peer.destroyed &&
-          peer.disconnected &&
-          this.activeTransport === 'none'
-        ) {
-          p2pDiagnostics.log(
-            'info',
-            'peer',
-            'SIGNALING_WAKE_RECONNECT',
-            'Aba reativada — reconectando sinalização PeerJS...',
-            'Tab resumed — reconnecting PeerJS signaling...',
-          );
-          try {
-            peer.reconnect();
-          } catch {
-            /* relay remains active */
-          }
-        }
-      };
-      document.addEventListener('visibilitychange', this.visibilityListener);
-    }
 
     peer.on('open', () => {
       if (this.peer !== peer || this.intentionallyClosed) return;

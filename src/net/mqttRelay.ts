@@ -170,6 +170,7 @@ export class MqttWsRelay {
   private closed = false;
   private packetId = 1;
   private pendingOutbound: string[] = [];
+  private rxBuffer: Uint8Array = new Uint8Array(0);
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -203,6 +204,14 @@ export class MqttWsRelay {
     this.openBroker(this.brokerIndex);
   }
 
+  public ensureConnected(): void {
+    if (this.closed || typeof WebSocket === 'undefined') return;
+    const rs = this.ws?.readyState;
+    if (this.isReady && rs === WebSocket.OPEN) return;
+    if (rs === WebSocket.CONNECTING) return;
+    this.openBroker(this.brokerIndex);
+  }
+
   private clearTimers(): void {
     if (this.pingTimer !== null) {
       clearInterval(this.pingTimer);
@@ -222,6 +231,7 @@ export class MqttWsRelay {
     if (this.closed) return;
     this.clearTimers();
     this.isReady = false;
+    this.rxBuffer = new Uint8Array(0);
     this.brokerIndex = index % this.brokers.length;
     const broker = this.brokers[this.brokerIndex];
 
@@ -266,8 +276,28 @@ export class MqttWsRelay {
 
     ws.onmessage = (ev: MessageEvent) => {
       if (this.ws !== ws || this.closed) return;
-      const handleBytes = (bytes: Uint8Array) => {
-        const packets = parseMqttPackets(bytes);
+      const handleBytes = (incoming: Uint8Array) => {
+        const combined =
+          this.rxBuffer.length > 0 ? concatBytes(this.rxBuffer, incoming) : incoming;
+        let offset = 0;
+        const packets: ParsedMqttPacket[] = [];
+        while (offset + 2 <= combined.length) {
+          const header = combined[offset];
+          const type = (header >> 4) & 0x0f;
+          const flags = header & 0x0f;
+          const rem = decodeRemainingLength(combined, offset + 1);
+          if (!rem) break;
+          const bodyStart = offset + 1 + rem.bytesRead;
+          const bodyEnd = bodyStart + rem.value;
+          if (bodyEnd > combined.length) break;
+          packets.push({
+            type,
+            flags,
+            payload: combined.slice(bodyStart, bodyEnd),
+          });
+          offset = bodyEnd;
+        }
+        this.rxBuffer = offset < combined.length ? combined.slice(offset) : new Uint8Array(0);
         for (const pkt of packets) {
           if (pkt.type === 2) {
             // CONNACK
@@ -399,6 +429,7 @@ export class MqttWsRelay {
     this.closed = true;
     this.isReady = false;
     this.pendingOutbound = [];
+    this.rxBuffer = new Uint8Array(0);
     this.clearTimers();
     if (this.ws) {
       try {
