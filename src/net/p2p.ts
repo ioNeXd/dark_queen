@@ -47,8 +47,12 @@ export type P2PMessage =
   | ({ type: 'guest_deck_change' } & GuestDeckChangePayload)
   | { type: 'ready_toggle'; ready: boolean }
   | { type: 'leave_lobby' }
+  | { type: 'match_leave' }
   | { type: 'match_init'; payload: P2PMatchInitPayload }
   | { type: 'action'; seq: number; action: GameAction }
+  | { type: 'rematch_offer'; by: 'host' | 'guest' }
+  | { type: 'rematch_accept'; by: 'host' | 'guest' }
+  | { type: 'rematch_decline'; by: 'host' | 'guest' }
   | { type: 'rematch_request'; payload: P2PMatchInitPayload };
 
 const PEER_PREFIX = 'darkqueen-tarot-';

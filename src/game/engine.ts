@@ -1,8 +1,13 @@
-import { GAME_BALANCE } from '../config/balance';
-import { ALL_52_CARD_IDS, getCardById } from '../data/cards';
+import {
+  GAME_BALANCE,
+  getBloodSacrificeReviveCost,
+  getManaReserveForRound,
+} from '../config/balance';
+import { ALL_CARD_IDS, getCardById } from '../data/cards';
 import { OPPONENT_CHARACTERS } from '../data/scenes';
 import type {
   ActiveTurnBuff,
+  BloodSacrificeAction,
   BotDifficulty,
   CardDefinition,
   CardPlayPayload,
@@ -16,7 +21,10 @@ import type {
   Piece,
   PieceType,
   PlayerColor,
+  PlayerState,
   Pos,
+  PromotionChoice,
+  SandboxMutation,
 } from './types';
 
 // ============================================================================
@@ -206,18 +214,24 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
   const deckPlayMode: DeckPlayMode = opts.deckPlayMode ?? 'random_all';
   const rawWhiteDeck =
     deckPlayMode === 'random_all' || !opts.whiteDeckIds?.length
-      ? ALL_52_CARD_IDS
+      ? ALL_CARD_IDS
       : opts.whiteDeckIds;
   const rawBlackDeck =
     deckPlayMode === 'random_all' || !opts.blackDeckIds?.length
-      ? ALL_52_CARD_IDS
+      ? ALL_CARD_IDS
       : opts.blackDeckIds;
 
   const whiteDeck = shuffleDeterministic(rawWhiteDeck, seed + 1);
   const blackDeck = shuffleDeterministic(rawBlackDeck, seed + 2);
 
-  const whiteHand = whiteDeck.splice(0, GAME_BALANCE.startingHandSize);
-  const blackHand = blackDeck.splice(0, GAME_BALANCE.startingHandSize);
+  const isSandbox = opts.mode === 'sandbox';
+  const initHandSize = isSandbox ? 4 : GAME_BALANCE.startingHandSize;
+  const whiteHand = whiteDeck.splice(0, initHandSize);
+  const blackHand = blackDeck.splice(0, initHandSize);
+  const initRound = isSandbox ? GAME_BALANCE.checkmateEraRounds + 1 : 1;
+  const initEra = isSandbox ? 'blood_decree' : 'crown_era';
+  const initMana = isSandbox ? GAME_BALANCE.maxMana : GAME_BALANCE.startingMana;
+  const initReserve = getManaReserveForRound(initRound);
 
   const defaultBotName = blackChar.defaultBotName['pt-BR'];
 
@@ -229,8 +243,8 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
     deckPlayMode,
     turn: 'white',
     turnPhase: 'pre_move',
-    roundNumber: 1,
-    era: 'crown_era',
+    roundNumber: initRound,
+    era: initEra,
     board: createInitialBoard(),
     enPassantTarget: null,
     players: {
@@ -240,15 +254,19 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
         characterId: whiteChar.id,
         hp: GAME_BALANCE.startingHp,
         maxHp: GAME_BALANCE.maxHp,
-        mana: GAME_BALANCE.startingMana,
+        mana: initMana,
         maxMana: GAME_BALANCE.maxMana,
+        manaReserve: initReserve,
         pendingNextTurnMana: 0,
         hand: whiteHand,
+        revealedHandIndices: [],
         deck: whiteDeck,
         discard: [],
         graveyard: [],
         instantPlayedThisTurn: false,
         postMoveCardPlayedThisTurn: false,
+        bloodSacrificeUsedThisTurn: false,
+        extraMovesRemaining: 0,
         cardsPlayedCount: 0,
         capturesCount: 0,
       },
@@ -261,15 +279,19 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
         characterId: blackChar.id,
         hp: GAME_BALANCE.startingHp,
         maxHp: GAME_BALANCE.maxHp,
-        mana: GAME_BALANCE.startingMana,
+        mana: initMana,
         maxMana: GAME_BALANCE.maxMana,
+        manaReserve: initReserve,
         pendingNextTurnMana: 0,
         hand: blackHand,
+        revealedHandIndices: [],
         deck: blackDeck,
         discard: [],
         graveyard: [],
         instantPlayedThisTurn: false,
         postMoveCardPlayedThisTurn: false,
+        bloodSacrificeUsedThisTurn: false,
+        extraMovesRemaining: 0,
         cardsPlayedCount: 0,
         capturesCount: 0,
       },
@@ -345,6 +367,41 @@ export function applyBloodDamageAndMana(
   return { bloodDamage, manaGained };
 }
 
+function spliceHandCard(player: PlayerState, removeIdx: number): string | undefined {
+  if (removeIdx < 0 || removeIdx >= player.hand.length) return undefined;
+  const [removed] = player.hand.splice(removeIdx, 1);
+  player.revealedHandIndices = player.revealedHandIndices
+    .filter((i) => i !== removeIdx)
+    .map((i) => (i > removeIdx ? i - 1 : i));
+  return removed;
+}
+
+function addCardToHandOrBurn(state: GameState, color: PlayerColor, cardId: string, burnSeq = 0): void {
+  const player = state.players[color];
+  if (player.hand.length >= GAME_BALANCE.maxHandSize) {
+    player.discard.push(cardId);
+    state.lastBurnEvent = {
+      id: `burn_${state.seq}_${burnSeq}`,
+      owner: color,
+      cardId,
+      timestamp: Date.now(),
+    };
+    const card = getCardById(cardId);
+    pushLog(state, {
+      actor: color,
+      type: 'burn',
+      cardId,
+      vfxId: 'candle_burn',
+      sfxId: 'card_burn',
+      hiddenCardForOpponent: true,
+      summaryPt: `${player.displayName} queimou ${card?.name['pt-BR'] ?? cardId} na vela (mão cheia).`,
+      summaryEn: `${player.displayName} burned ${card?.name.en ?? cardId} in the candle (full hand).`,
+    });
+  } else {
+    player.hand.push(cardId);
+  }
+}
+
 export function drawCardsForPlayer(state: GameState, color: PlayerColor, count: number): void {
   const player = state.players[color];
   for (let i = 0; i < count; i++) {
@@ -355,30 +412,7 @@ export function drawCardsForPlayer(state: GameState, color: PlayerColor, count: 
     }
     const cardId = player.deck.shift();
     if (!cardId) return;
-
-    if (player.hand.length >= GAME_BALANCE.maxHandSize) {
-      // Overdraw Candle Burn: card burns to ash!
-      player.discard.push(cardId);
-      state.lastBurnEvent = {
-        id: `burn_${state.seq}_${i}`,
-        owner: color,
-        cardId,
-        timestamp: Date.now(),
-      };
-      const card = getCardById(cardId);
-      pushLog(state, {
-        actor: color,
-        type: 'burn',
-        cardId,
-        vfxId: 'candle_burn',
-        sfxId: 'card_burn',
-        hiddenCardForOpponent: true,
-        summaryPt: `${player.displayName} queimou ${card?.name['pt-BR'] ?? cardId} na vela (mão cheia).`,
-        summaryEn: `${player.displayName} burned ${card?.name.en ?? cardId} in the candle (full hand).`,
-      });
-    } else {
-      player.hand.push(cardId);
-    }
+    addCardToHandOrBurn(state, color, cardId, i);
   }
 }
 
@@ -794,8 +828,9 @@ export function getLegalMovesForPiece(state: GameState, from: Pos): LegalMove[] 
 
   for (const move of pseudo) {
     const targetPiece = state.board[move.to.row][move.to.col];
-    // Sacred King Rule: cannot directly capture the King off the board
-    if (targetPiece && targetPiece.type === 'king') {
+    // Era da Coroa (Rounds 1–3): King is sacred and cannot be captured off the board.
+    // O Decreto do Sangue (Round 4+): An unsaved King CAN be captured directly (-15 HP)!
+    if (state.era === 'crown_era' && targetPiece && targetPiece.type === 'king') {
       continue;
     }
     legal.push(move);
@@ -849,8 +884,19 @@ export function getAllLegalMovesForColor(state: GameState, color: PlayerColor): 
 // GENERIC CARD VALIDATOR & TARGET RESOLVER (Reads ALL 52 Cards)
 // ============================================================================
 
+export type CardUnplayableReason =
+  | 'game_over'
+  | 'crown_era'
+  | 'not_your_turn'
+  | 'insufficient_mana'
+  | 'wrong_phase_need_pre'
+  | 'wrong_phase_need_post'
+  | 'already_played_phase'
+  | 'no_valid_targets';
+
 export function canPlayCardTiming(state: GameState, color: PlayerColor, card: CardDefinition): boolean {
   if (state.winner || state.pendingPromotion) return false;
+  if (state.era === 'crown_era') return false; // Cards unlock on Round 4 (Blood Decree)
   if (state.turn !== color) return false;
   const player = state.players[color];
   if (player.mana < card.cost) return false;
@@ -882,8 +928,31 @@ export function getValidCardTargets(
   const spec = card.targetSpec;
   const results: Pos[] = [];
 
-  if (spec.scope === 'none') {
+  if (spec.scope === 'none' || spec.scope === 'hand_card_and_choice') {
     return [];
+  }
+
+  if (spec.scope === 'ally_and_king_adjacent') {
+    const kp = findKingPos(state.board, color);
+    if (!kp) return [];
+    const openNearKing = getAdjacentSquares(kp, 1).filter(
+      (sq) => !state.board[sq.row][sq.col] && !isSquareSealed(state, sq.row, sq.col),
+    );
+    if (openNearKing.length === 0) return [];
+
+    if (!firstTarget) {
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const p = state.board[r][c];
+          if (!p || p.color !== color) continue;
+          if (spec.excludeKing && p.type === 'king') continue;
+          if (spec.pieceTypes && !spec.pieceTypes.includes(p.type)) continue;
+          results.push({ row: r, col: c });
+        }
+      }
+      return results;
+    }
+    return openNearKing;
   }
 
   if (spec.scope === 'ally_piece' || spec.scope === 'two_ally_pieces') {
@@ -896,16 +965,6 @@ export function getValidCardTargets(
         if (spec.scope === 'two_ally_pieces' && firstTarget && posEquals(firstTarget, { row: r, col: c })) {
           continue;
         }
-        // For teleport_near_king, ensure an adjacent square to king is open
-        if (card.effects.some((e) => e.kind === 'teleport_near_king')) {
-          const kp = findKingPos(state.board, color);
-          if (!kp) continue;
-          const hasOpen = getAdjacentSquares(kp, 1).some(
-            (sq) => !state.board[sq.row][sq.col] && !isSquareSealed(state, sq.row, sq.col),
-          );
-          if (!hasOpen) continue;
-        }
-        // For instant movement buffs, skip shackled pieces
         if (card.family === 'movement' && card.timing === 'instant' && p.shackledTurns > 0) {
           continue;
         }
@@ -935,8 +994,13 @@ export function getValidCardTargets(
     return results;
   }
 
-  if (spec.scope === 'empty_square' || spec.scope === 'graveyard_and_square') {
-    if (spec.scope === 'graveyard_and_square') {
+  if (
+    spec.scope === 'empty_square' ||
+    spec.scope === 'two_empty_squares' ||
+    spec.scope === 'graveyard_and_square' ||
+    spec.scope === 'graveyard_and_two_squares'
+  ) {
+    if (spec.scope === 'graveyard_and_square' || spec.scope === 'graveyard_and_two_squares') {
       const eligible = getEligibleGraveyardTypes(state, color, spec.pieceTypes);
       if (eligible.length === 0) return [];
     }
@@ -946,6 +1010,7 @@ export function getValidCardTargets(
 
     for (const r of allowedRows) {
       for (let c = 0; c < 8; c++) {
+        if (firstTarget && posEquals(firstTarget, { row: r, col: c })) continue;
         if (!state.board[r][c] && !isSquareSealed(state, r, c)) {
           results.push({ row: r, col: c });
         }
@@ -978,7 +1043,6 @@ export function getValidCardTargets(
     const enemy = oppositeColor(color);
     const maxR = spec.maxRange ?? 2;
     if (!firstTarget) {
-      // Return allied shooters that have at least one valid enemy target within range
       for (let r = 0; r < 8; r++) {
         for (let c = 0; c < 8; c++) {
           const p = state.board[r][c];
@@ -1014,44 +1078,85 @@ export function getValidCardTargets(
   return results;
 }
 
-export function canPlayCard(state: GameState, color: PlayerColor, cardIndex: number): boolean {
+export function getCardUnplayableReason(
+  state: GameState,
+  color: PlayerColor,
+  cardIndex: number,
+): CardUnplayableReason | null {
+  if (state.winner || state.pendingPromotion) return 'game_over';
   const player = state.players[color];
   const cardId = player.hand[cardIndex];
-  if (!cardId) return false;
+  if (!cardId) return 'no_valid_targets';
   const card = getCardById(cardId);
-  if (!card) return false;
-  if (!canPlayCardTiming(state, color, card)) return false;
+  if (!card) return 'no_valid_targets';
+
+  if (state.era === 'crown_era') return 'crown_era';
+  if (state.turn !== color) return 'not_your_turn';
+
+  if (card.timing === 'instant') {
+    if (state.turnPhase !== 'pre_move') return 'wrong_phase_need_pre';
+    if (player.instantPlayedThisTurn) return 'already_played_phase';
+  } else {
+    if (state.turnPhase !== 'post_move') return 'wrong_phase_need_post';
+    if (player.postMoveCardPlayedThisTurn) return 'already_played_phase';
+  }
+
+  if (player.mana < card.cost) return 'insufficient_mana';
+
+  if (card.targetSpec.scope === 'hand_card_and_choice') {
+    return player.hand.length >= 2 ? null : 'no_valid_targets';
+  }
+
+  if (card.effects.some((e) => e.kind === 'reveal_opponent_card')) {
+    const enemy = state.players[oppositeColor(color)];
+    return enemy.hand.length > enemy.revealedHandIndices.length ? null : 'no_valid_targets';
+  }
 
   if (card.targetSpec.scope === 'none') {
-    // Special guard: graveyard-only auto cards still playable even if graveyard small (gives 0..N),
-    // but let's ensure clean utility
-    return true;
+    return null;
   }
+
   const targets = getValidCardTargets(state, color, card);
-  if (card.targetSpec.scope === 'two_ally_pieces') {
-    return targets.length >= 2;
+  if (card.targetSpec.scope === 'two_ally_pieces' || card.targetSpec.scope === 'two_empty_squares') {
+    return targets.length >= 2 ? null : 'no_valid_targets';
   }
-  return targets.length > 0;
+  return targets.length > 0 ? null : 'no_valid_targets';
+}
+
+export function canPlayCard(state: GameState, color: PlayerColor, cardIndex: number): boolean {
+  return getCardUnplayableReason(state, color, cardIndex) === null;
 }
 
 // ============================================================================
 // GENERIC PIECE EXECUTION (Move, Capture, Aegis, Traps, Blood, Check/Era)
 // ============================================================================
 
-function findSafeThroneEscape(state: GameState, color: PlayerColor): Pos | null {
-  const backRow = homeRankToRow(color, 1);
-  const secondRow = homeRankToRow(color, 2);
-  const enemy = oppositeColor(color);
-  const candidates: Pos[] = [];
-  for (const r of [backRow, secondRow]) {
-    for (const c of [4, 3, 5, 2, 6, 1, 7, 0]) {
-      if (!state.board[r][c] && !isSquareSealed(state, r, c)) {
-        candidates.push({ row: r, col: c });
-      }
-    }
+function applyKingCheckDrain(
+  state: GameState,
+  victimColor: PlayerColor,
+  attackerColor: PlayerColor,
+): { bloodDamage: number; manaGained: number } {
+  const victim = state.players[victimColor];
+  const attacker = state.players[attackerColor];
+  const dmg = GAME_BALANCE.kingCheckBloodDamage;
+  victim.hp = Math.max(0, victim.hp - dmg);
+  const beforeMana = attacker.mana;
+  attacker.mana = Math.min(attacker.maxMana, attacker.mana + GAME_BALANCE.kingCheckManaGain);
+  const manaGained = attacker.mana - beforeMana;
+
+  if (victim.hp <= 0 && !state.winner) {
+    state.winner = attackerColor;
+    state.winReason = 'blood_zero';
+    state.status = 'blood_victory';
+    pushLog(state, {
+      actor: attackerColor,
+      type: 'game_over',
+      sfxId: 'eclipse_chord',
+      summaryPt: `${attacker.displayName} drenou todo o sangue de ${victim.displayName} pelo Xeque (0 PV)!`,
+      summaryEn: `${attacker.displayName} drained all Blood HP from ${victim.displayName} via Check (0 HP)!`,
+    });
   }
-  const safe = candidates.find((p) => !isSquareAttackedBy(state, p, enemy));
-  return safe ?? candidates[0] ?? null;
+  return { bloodDamage: dmg, manaGained };
 }
 
 function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): void {
@@ -1060,10 +1165,10 @@ function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): 
   const inCheck = isKingInCheck(state, enemy);
 
   if (inCheck) {
-    const canEscape = hasCheckEscapeMove(state, enemy);
-    if (!canEscape) {
-      if (state.era === 'crown_era') {
-        // Era da Coroa (Rounds 1..5): Checkmate wins immediately!
+    if (state.era === 'crown_era') {
+      const canEscape = hasCheckEscapeMove(state, enemy);
+      if (!canEscape) {
+        // Era da Coroa (Rounds 1..3): Checkmate wins immediately!
         state.players[enemy].hp = 0;
         state.winner = moverColor;
         state.winReason = 'checkmate';
@@ -1076,44 +1181,18 @@ function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): 
           summaryEn: `CHECKMATE in the Era of the Crown! ${state.players[moverColor].displayName} wins!`,
         });
       } else {
-        // O Decreto do Sangue (Round 6+): Checkmate is DEAD -> Royal Bleed (-10 HP, 80% -> Mana) & King escapes!
-        const bleed = applyBloodDamageAndMana(
-          state,
-          enemy,
-          GAME_BALANCE.royalBleedDamage,
-          GAME_BALANCE.royalBleedManaRatio,
-        );
-        const kingPos = findKingPos(state.board, enemy);
-        if (kingPos && !state.winner) {
-          const king = state.board[kingPos.row][kingPos.col]!;
-          const escape = findSafeThroneEscape(state, enemy);
-          if (escape) {
-            state.board[kingPos.row][kingPos.col] = null;
-            king.shieldCharges = Math.max(king.shieldCharges, 1);
-            king.shieldTurns = Math.max(king.shieldTurns, 1);
-            state.board[escape.row][escape.col] = king;
-          }
-        }
+        state.status = 'check';
         pushLog(state, {
           actor: moverColor,
-          type: 'royal_bleed',
-          sfxId: 'blood_decree_bell',
-          vfxId: 'blood_harvest',
-          bloodDamage: bleed.bloodDamage,
-          manaGained: bleed.manaGained,
-          summaryPt: `SANGRIA REAL! O Rei escapou sob o Decreto do Sangue (-${bleed.bloodDamage} PV, +${bleed.manaGained} Mana).`,
-          summaryEn: `ROYAL BLEED! The King fled under The Blood Decree (-${bleed.bloodDamage} HP, +${bleed.manaGained} Mana).`,
+          type: 'check',
+          sfxId: 'check_bell',
+          summaryPt: `XEQUE no Rei de ${state.players[enemy].displayName}! (Era da Coroa — cuidado com o Xeque-Mate!)`,
+          summaryEn: `CHECK on ${state.players[enemy].displayName}'s King! (Era of the Crown — beware Checkmate!)`,
         });
-        if (!state.winner) state.status = 'playing';
       }
     } else {
-      // Standard Check: deals King Check Blood damage (-5 HP, 80% -> Mana)
-      const res = applyBloodDamageAndMana(
-        state,
-        enemy,
-        GAME_BALANCE.kingCheckBloodDamage,
-        GAME_BALANCE.kingCheckBloodToManaRatio,
-      );
+      // O Decreto do Sangue (Round 4+): Check drains -2 PV & +1 Mana; movement stays FREE, King can be killed (-15 PV)!
+      const res = applyKingCheckDrain(state, enemy, moverColor);
       if (!state.winner) state.status = 'check';
       pushLog(state, {
         actor: moverColor,
@@ -1121,8 +1200,8 @@ function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): 
         sfxId: 'check_bell',
         bloodDamage: res.bloodDamage,
         manaGained: res.manaGained,
-        summaryPt: `XEQUE no Rei de ${state.players[enemy].displayName}! (-${res.bloodDamage} PV · +${res.manaGained} Mana)`,
-        summaryEn: `CHECK on ${state.players[enemy].displayName}'s King! (-${res.bloodDamage} HP · +${res.manaGained} Mana)`,
+        summaryPt: `XEQUE SANGRENTO no Rei de ${state.players[enemy].displayName}! (-${res.bloodDamage} PV · +${res.manaGained} Mana — salve-o ou poderá ser capturado por -15 PV!)`,
+        summaryEn: `BLOOD CHECK on ${state.players[enemy].displayName}'s King! (-${res.bloodDamage} HP · +${res.manaGained} Mana — save it or it can be captured for -15 HP!)`,
       });
     }
   } else {
@@ -1130,11 +1209,29 @@ function finalizePostMoveCheckState(state: GameState, moverColor: PlayerColor): 
   }
 }
 
+const PIECE_LOG_NAME_PT: Record<PieceType, string> = {
+  pawn: 'Peão',
+  knight: 'Cavalo',
+  bishop: 'Bispo',
+  rook: 'Torre',
+  queen: 'Dama',
+  king: 'Rei',
+};
+
+const PIECE_LOG_NAME_EN: Record<PieceType, string> = {
+  pawn: 'Pawn',
+  knight: 'Knight',
+  bishop: 'Bishop',
+  rook: 'Rook',
+  queen: 'Queen',
+  king: 'King',
+};
+
 function executeMovePiece(
   state: GameState,
   from: Pos,
   to: Pos,
-  promotion?: PieceType,
+  promotion?: PromotionChoice,
 ): GameState {
   if (state.winner || state.pendingPromotion || state.turnPhase !== 'pre_move') return state;
   const piece = state.board[from.row]?.[from.col];
@@ -1147,6 +1244,7 @@ function executeMovePiece(
   const next = cloneState(state);
   next.eraShiftBanner = false;
   const moving = next.board[from.row][from.col]!;
+  const moverOriginalType = moving.type;
   const enemyColor = oppositeColor(moving.color);
   const target = chosen.isEnPassant
     ? next.board[from.row][to.col]
@@ -1156,17 +1254,23 @@ function executeMovePiece(
   if (target && target.shieldCharges > 0) {
     target.shieldCharges -= 1;
     next.lastMove = { from, to };
-    next.turnPhase = 'post_move';
     next.activeBuff = null;
+    if (next.players[moving.color].extraMovesRemaining > 0) {
+      next.players[moving.color].extraMovesRemaining -= 1;
+      next.turnPhase = 'pre_move';
+    } else {
+      next.turnPhase = 'post_move';
+    }
     pushLog(next, {
       actor: moving.color,
       type: 'aegis_block',
+      pieceType: moverOriginalType,
       vfxId: 'aegis_dome',
       sfxId: 'aegis_chime',
       targetPos: to,
       fromPos: from,
-      summaryPt: `Égide protegeu ${coordToAlgebraic(to)}! O atacante recuou para ${coordToAlgebraic(from)}.`,
-      summaryEn: `Aegis protected ${coordToAlgebraic(to)}! Attacker repelled to ${coordToAlgebraic(from)}.`,
+      summaryPt: `Égide protegeu ${coordToAlgebraic(to)}! ${PIECE_LOG_NAME_PT[moverOriginalType]} recuou para ${coordToAlgebraic(from)}.`,
+      summaryEn: `Aegis protected ${coordToAlgebraic(to)}! ${PIECE_LOG_NAME_EN[moverOriginalType]} repelled to ${coordToAlgebraic(from)}.`,
     });
     return next;
   }
@@ -1177,18 +1281,27 @@ function executeMovePiece(
     return next;
   }
 
+  const isSacrificePromotion = chosen.isPromotion && promotion === 'sacrifice_cards';
+
   // Execute board displacement
   next.board[from.row][from.col] = null;
   if (chosen.isEnPassant) {
     next.board[from.row][to.col] = null;
   }
   moving.hasMoved = true;
-  if (chosen.isPromotion && promotion) {
-    moving.type = promotion;
-  }
-  next.board[to.row][to.col] = moving;
 
-  // Castling rook move
+  if (isSacrificePromotion) {
+    // Pawn is sacrificed on promotion rank -> goes to mover's graveyard and grants 4 random cards OUTSIDE deck!
+    next.board[to.row][to.col] = null;
+    next.players[moving.color].graveyard.push('pawn');
+  } else {
+    if (chosen.isPromotion && promotion && promotion !== 'sacrifice_cards') {
+      moving.type = promotion;
+    }
+    next.board[to.row][to.col] = moving;
+  }
+
+  // Castling rook move (works in BOTH Era da Coroa and O Decreto do Sangue)
   if (chosen.isCastle === 'kingside') {
     const rook = next.board[from.row][7];
     if (rook) {
@@ -1206,7 +1319,7 @@ function executeMovePiece(
   }
 
   // Update En Passant square
-  if (moving.type === 'pawn' && Math.abs(to.row - from.row) === 2 && from.col === to.col) {
+  if (!isSacrificePromotion && moving.type === 'pawn' && Math.abs(to.row - from.row) === 2 && from.col === to.col) {
     next.enPassantTarget = { row: (from.row + to.row) / 2, col: from.col };
   } else {
     next.enPassantTarget = null;
@@ -1215,7 +1328,7 @@ function executeMovePiece(
   next.lastMove = { from, to };
   const buff = next.activeBuff;
 
-  // Capture handling: Blood -> Mana, Cleave, Vampiric Heal, Counter-Shackle, Thorns
+  // Capture handling: Blood -> Mana, King capture (-15 HP in Blood Decree), Cleave, Vampiric Heal, Counter-Shackle, Thorns
   if (target) {
     next.players[enemyColor].graveyard.push(target.type);
     next.players[moving.color].capturesCount += 1;
@@ -1243,20 +1356,37 @@ function executeMovePiece(
       p.hp = Math.min(p.maxHp, p.hp + buff.healOnCapture);
     }
 
-    pushLog(next, {
-      actor: moving.color,
-      type: 'capture',
-      sfxId: 'piece_capture',
-      fromPos: from,
-      targetPos: to,
-      bloodDamage,
-      manaGained,
-      summaryPt: `${coordToAlgebraic(from)} × ${coordToAlgebraic(to)} (-${bloodDamage} PV · +${manaGained} Mana)`,
-      summaryEn: `${coordToAlgebraic(from)} × ${coordToAlgebraic(to)} (-${bloodDamage} HP · +${manaGained} Mana)`,
-    });
+    if (target.type === 'king') {
+      pushLog(next, {
+        actor: moving.color,
+        type: 'king_captured',
+        pieceType: moverOriginalType,
+        vfxId: 'blood_harvest',
+        sfxId: 'blood_decree_bell',
+        fromPos: from,
+        targetPos: to,
+        bloodDamage,
+        manaGained,
+        summaryPt: `REI ABATIDO! ${PIECE_LOG_NAME_PT[moverOriginalType]} ${coordToAlgebraic(from)} × Rei ${coordToAlgebraic(to)} (-${bloodDamage} PV · +${manaGained} Mana)!`,
+        summaryEn: `KING SLAIN! ${PIECE_LOG_NAME_EN[moverOriginalType]} ${coordToAlgebraic(from)} × King ${coordToAlgebraic(to)} (-${bloodDamage} HP · +${manaGained} Mana)!`,
+      });
+    } else {
+      pushLog(next, {
+        actor: moving.color,
+        type: 'capture',
+        pieceType: moverOriginalType,
+        sfxId: 'piece_capture',
+        fromPos: from,
+        targetPos: to,
+        bloodDamage,
+        manaGained,
+        summaryPt: `${PIECE_LOG_NAME_PT[moverOriginalType]} ${coordToAlgebraic(from)} × ${PIECE_LOG_NAME_PT[target.type]} ${coordToAlgebraic(to)} (-${bloodDamage} PV · +${manaGained} Mana)`,
+        summaryEn: `${PIECE_LOG_NAME_EN[moverOriginalType]} ${coordToAlgebraic(from)} × ${PIECE_LOG_NAME_EN[target.type]} ${coordToAlgebraic(to)} (-${bloodDamage} HP · +${manaGained} Mana)`,
+      });
+    }
 
     // Counter-Shackle (Mirror Vow)
-    if (target.counterShackleTurns > 0 && moving.type !== 'king') {
+    if (!isSacrificePromotion && target.counterShackleTurns > 0 && moving.type !== 'king') {
       moving.shackledTurns = Math.max(moving.shackledTurns, target.counterShackleDuration || 2);
       pushLog(next, {
         actor: enemyColor,
@@ -1314,56 +1444,100 @@ function executeMovePiece(
         }
       }
     }
-  } else {
+  } else if (chosen.isCastle) {
+    const castlePt = chosen.isCastle === 'kingside' ? 'Roque Pequeno (O-O)' : 'Roque Grande (O-O-O)';
+    const castleEn = chosen.isCastle === 'kingside' ? 'Kingside Castle (O-O)' : 'Queenside Castle (O-O-O)';
     pushLog(next, {
       actor: moving.color,
       type: 'move',
+      pieceType: 'king',
+      isCastle: chosen.isCastle,
+      sfxId: 'castle_march',
+      fromPos: from,
+      targetPos: to,
+      summaryPt: `${castlePt}: Rei ${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
+      summaryEn: `${castleEn}: King ${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
+    });
+  } else if (!isSacrificePromotion) {
+    pushLog(next, {
+      actor: moving.color,
+      type: 'move',
+      pieceType: moverOriginalType,
       sfxId: 'piece_move',
       fromPos: from,
       targetPos: to,
-      summaryPt: `${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
-      summaryEn: `${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
+      summaryPt: `${PIECE_LOG_NAME_PT[moverOriginalType]} ${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
+      summaryEn: `${PIECE_LOG_NAME_EN[moverOriginalType]} ${coordToAlgebraic(from)} → ${coordToAlgebraic(to)}`,
     });
   }
 
-  // Trigger Ritual Floor Traps owned by enemy on landing square
-  const trapIdx = next.ritualTraps.findIndex(
-    (t) => t.row === to.row && t.col === to.col && t.owner === enemyColor,
-  );
-  if (trapIdx >= 0 && !next.winner) {
-    const trap = next.ritualTraps[trapIdx];
-    next.ritualTraps.splice(trapIdx, 1);
-    if (trap.trapType === 'shackle' && moving.type !== 'king') {
-      moving.shackledTurns = Math.max(moving.shackledTurns, 2);
-      pushLog(next, {
-        actor: enemyColor,
-        type: 'trap_trigger',
-        vfxId: 'iron_maiden',
-        sfxId: 'iron_maiden',
-        targetPos: to,
-        summaryPt: `Sigilo dos Grilhões ativou em ${coordToAlgebraic(to)}! Peça presa na Dama de Ferro.`,
-        summaryEn: `Sigil of Shackles triggered on ${coordToAlgebraic(to)}! Piece locked in Iron Maiden.`,
-      });
-    } else if (trap.trapType === 'thorns') {
-      const ref = applyBloodDamageAndMana(next, moving.color, 4, GAME_BALANCE.defaultBloodToManaRatio);
-      pushLog(next, {
-        actor: enemyColor,
-        type: 'trap_trigger',
-        vfxId: 'crimson_cleave',
-        sfxId: 'reaper_slash',
-        targetPos: to,
-        bloodDamage: ref.bloodDamage,
-        manaGained: ref.manaGained,
-        summaryPt: `Sigilo de Espinhos drenou -${ref.bloodDamage} PV em ${coordToAlgebraic(to)}!`,
-        summaryEn: `Sigil of Iron Thorns drained -${ref.bloodDamage} HP on ${coordToAlgebraic(to)}!`,
-      });
+  // Complete Pawn Sacrifice Promotion (+4 random cards from full catalog, NOT touching deck!)
+  if (isSacrificePromotion && !next.winner) {
+    const rand = mulberry32(next.seed + next.seq * 31 + 17);
+    const count = GAME_BALANCE.pawnSacrificeRandomCards;
+    for (let i = 0; i < count; i++) {
+      const idx = Math.floor(rand() * ALL_CARD_IDS.length);
+      const cardId = ALL_CARD_IDS[idx] ?? ALL_CARD_IDS[0];
+      addCardToHandOrBurn(next, moving.color, cardId, i + 10);
+    }
+    pushLog(next, {
+      actor: moving.color,
+      type: 'promotion_sacrifice',
+      pieceType: 'pawn',
+      vfxId: 'candle_vigil',
+      sfxId: 'blood_sacrifice',
+      fromPos: from,
+      targetPos: to,
+      summaryPt: `${next.players[moving.color].displayName} sacrificou o Peão em ${coordToAlgebraic(to)} por +${count} cartas aleatórias!`,
+      summaryEn: `${next.players[moving.color].displayName} sacrificed the Pawn on ${coordToAlgebraic(to)} for +${count} random cards!`,
+    });
+  }
+
+  // Trigger Ritual Floor Traps owned by enemy on landing square (if piece stayed on square)
+  if (!isSacrificePromotion && !next.winner) {
+    const trapIdx = next.ritualTraps.findIndex(
+      (t) => t.row === to.row && t.col === to.col && t.owner === enemyColor,
+    );
+    if (trapIdx >= 0) {
+      const trap = next.ritualTraps[trapIdx];
+      next.ritualTraps.splice(trapIdx, 1);
+      if (trap.trapType === 'shackle' && moving.type !== 'king') {
+        moving.shackledTurns = Math.max(moving.shackledTurns, 2);
+        pushLog(next, {
+          actor: enemyColor,
+          type: 'trap_trigger',
+          vfxId: 'iron_maiden',
+          sfxId: 'iron_maiden',
+          targetPos: to,
+          summaryPt: `Sigilo dos Grilhões ativou em ${coordToAlgebraic(to)}! Peça presa na Dama de Ferro.`,
+          summaryEn: `Sigil of Shackles triggered on ${coordToAlgebraic(to)}! Piece locked in Iron Maiden.`,
+        });
+      } else if (trap.trapType === 'thorns') {
+        const ref = applyBloodDamageAndMana(next, moving.color, 4, GAME_BALANCE.defaultBloodToManaRatio);
+        pushLog(next, {
+          actor: enemyColor,
+          type: 'trap_trigger',
+          vfxId: 'crimson_cleave',
+          sfxId: 'reaper_slash',
+          targetPos: to,
+          bloodDamage: ref.bloodDamage,
+          manaGained: ref.manaGained,
+          summaryPt: `Sigilo de Espinhos drenou -${ref.bloodDamage} PV em ${coordToAlgebraic(to)}!`,
+          summaryEn: `Sigil of Iron Thorns drained -${ref.bloodDamage} HP on ${coordToAlgebraic(to)}!`,
+        });
+      }
     }
   }
 
-  // Clear single-turn buff & transition to post_move (TURN STAYS OPEN for Ritual / Vigil / Omen!)
+  // Clear single-turn buff & transition to post_move (or stay pre_move if player has an Extra Move!)
   next.activeBuff = null;
   moving.consecratedTurns = 0;
-  next.turnPhase = 'post_move';
+  if (next.players[moving.color].extraMovesRemaining > 0 && !next.winner) {
+    next.players[moving.color].extraMovesRemaining -= 1;
+    next.turnPhase = 'pre_move';
+  } else {
+    next.turnPhase = 'post_move';
+  }
 
   finalizePostMoveCheckState(next, moving.color);
   return next;
@@ -1388,24 +1562,66 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
   const enemyColor = oppositeColor(color);
   const enemy = next.players[enemyColor];
 
+  // Validate special hand-discard card (Pacto das Cinzas)
+  if (card.targetSpec.scope === 'hand_card_and_choice') {
+    if (
+      payload.discardCardIndex === undefined ||
+      payload.discardCardIndex === payload.cardIndex ||
+      payload.discardCardIndex < 0 ||
+      payload.discardCardIndex >= actor.hand.length ||
+      !payload.discardChoice
+    ) {
+      return state;
+    }
+  }
+
+  // Validate reveal_opponent_card guard
+  if (card.effects.some((e) => e.kind === 'reveal_opponent_card')) {
+    if (enemy.hand.length <= enemy.revealedHandIndices.length) {
+      return state;
+    }
+  }
+
   // Validate target when required
   const validTargets = getValidCardTargets(next, color, card);
-  if (card.targetSpec.scope !== 'none') {
+  if (card.targetSpec.scope !== 'none' && card.targetSpec.scope !== 'hand_card_and_choice') {
     if (!payload.targetPos || !validTargets.some((t) => posEquals(t, payload.targetPos))) {
       return state;
     }
-    if (card.targetSpec.scope === 'two_ally_pieces' || card.targetSpec.scope === 'ranged_pair') {
+    if (
+      card.targetSpec.scope === 'two_ally_pieces' ||
+      card.targetSpec.scope === 'ranged_pair' ||
+      card.targetSpec.scope === 'ally_and_king_adjacent' ||
+      card.targetSpec.scope === 'two_empty_squares'
+    ) {
       const secondValid = getValidCardTargets(next, color, card, payload.targetPos);
       if (!payload.secondTargetPos || !secondValid.some((t) => posEquals(t, payload.secondTargetPos))) {
         return state;
       }
+    } else if (card.targetSpec.scope === 'graveyard_and_two_squares') {
+      // If player provided a second square, verify it is valid and different from first
+      if (payload.secondTargetPos) {
+        const secondValid = getValidCardTargets(next, color, card, payload.targetPos);
+        if (!secondValid.some((t) => posEquals(t, payload.secondTargetPos))) {
+          return state;
+        }
+      }
     }
   }
 
-  // Spend Mana & move card from hand to discard
+  // Spend Mana & move card(s) from hand to discard (keeping revealedHandIndices synced!)
   actor.mana -= card.cost;
-  actor.hand.splice(payload.cardIndex, 1);
-  actor.discard.push(card.id);
+  if (card.targetSpec.scope === 'hand_card_and_choice' && payload.discardCardIndex !== undefined) {
+    const hi = Math.max(payload.cardIndex, payload.discardCardIndex);
+    const lo = Math.min(payload.cardIndex, payload.discardCardIndex);
+    const removedHi = spliceHandCard(actor, hi);
+    const removedLo = spliceHandCard(actor, lo);
+    if (removedHi) actor.discard.push(removedHi);
+    if (removedLo) actor.discard.push(removedLo);
+  } else {
+    spliceHandCard(actor, payload.cardIndex);
+    actor.discard.push(card.id);
+  }
   actor.cardsPlayedCount += 1;
   if (card.timing === 'instant') {
     actor.instantPlayedThisTurn = true;
@@ -1466,12 +1682,15 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
         if (targetPos && targetPiece) {
           const kp = findKingPos(next.board, color);
           if (kp) {
-            const open = getAdjacentSquares(kp, 1).find(
-              (sq) => !next.board[sq.row][sq.col] && !isSquareSealed(next, sq.row, sq.col),
-            );
-            if (open) {
+            const dest =
+              secondPos && !next.board[secondPos.row][secondPos.col] && !isSquareSealed(next, secondPos.row, secondPos.col)
+                ? secondPos
+                : getAdjacentSquares(kp, 1).find(
+                    (sq) => !next.board[sq.row][sq.col] && !isSquareSealed(next, sq.row, sq.col),
+                  );
+            if (dest) {
               next.board[targetPos.row][targetPos.col] = null;
-              next.board[open.row][open.col] = targetPiece;
+              next.board[dest.row][dest.col] = targetPiece;
             }
           }
         }
@@ -1502,9 +1721,13 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
           let placed = 0;
           const candidateSquares: Pos[] = [targetPos];
           if (countToRevive > 1) {
-            for (let c = 0; c < 8; c++) {
-              if (c !== targetPos.col && !next.board[targetPos.row][c] && !isSquareSealed(next, targetPos.row, c)) {
-                candidateSquares.push({ row: targetPos.row, col: c });
+            if (secondPos && !posEquals(secondPos, targetPos)) {
+              candidateSquares.push(secondPos);
+            } else {
+              for (let c = 0; c < 8; c++) {
+                if (c !== targetPos.col && !next.board[targetPos.row][c] && !isSquareSealed(next, targetPos.row, c)) {
+                  candidateSquares.push({ row: targetPos.row, col: c });
+                }
               }
             }
           }
@@ -1769,6 +1992,8 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
           owner: color,
           row: targetPos?.row,
           col: targetPos?.col,
+          secondRow: secondPos?.row,
+          secondCol: secondPos?.col,
           targetPieceId: targetPiece?.id,
           revivePieceType: chosenRevive,
           effectKey: eff.vigilType,
@@ -1791,6 +2016,34 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
         });
         break;
       }
+      case 'discard_and_choose': {
+        if (payload.discardChoice === 'heal_hp') {
+          actor.hp = Math.min(actor.maxHp, actor.hp + eff.healHp);
+        } else if (payload.discardChoice === 'gain_mana') {
+          actor.mana = Math.min(actor.maxMana, actor.mana + eff.gainMana);
+        } else if (payload.discardChoice === 'extra_move' && eff.extraMove) {
+          actor.extraMovesRemaining += 1;
+        }
+        break;
+      }
+      case 'reveal_opponent_card': {
+        const unrevealed: number[] = [];
+        for (let idx = 0; idx < enemy.hand.length; idx++) {
+          if (!enemy.revealedHandIndices.includes(idx)) {
+            unrevealed.push(idx);
+          }
+        }
+        const rand = mulberry32(next.seed + next.seq * 19 + 3);
+        let toReveal = eff.count;
+        while (toReveal > 0 && unrevealed.length > 0) {
+          const pickIdx = Math.floor(rand() * unrevealed.length);
+          const handIdx = unrevealed.splice(pickIdx, 1)[0];
+          enemy.revealedHandIndices.push(handIdx);
+          toReveal -= 1;
+        }
+        enemy.revealedHandIndices.sort((a, b) => a - b);
+        break;
+      }
     }
   }
 
@@ -1806,13 +2059,28 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
     sceneChangedTo = card.sceneId;
   }
 
+  // Ritual secrecy rule: ALL Ritual cards hide identity, artwork, VFX, and target square from opponent!
+  const isHiddenRitual = card.timing === 'ritual';
+
   next.lastCardReveal = {
     id: `rev_${next.seq}`,
     cardId: card.id,
     actor: color,
     targetPos,
+    isHiddenRitual,
     timestamp: Date.now(),
   };
+
+  const targetSummaryPt = targetPos
+    ? secondPos
+      ? ` em ${coordToAlgebraic(targetPos)} → ${coordToAlgebraic(secondPos)}`
+      : ` em ${coordToAlgebraic(targetPos)}`
+    : '';
+  const targetSummaryEn = targetPos
+    ? secondPos
+      ? ` on ${coordToAlgebraic(targetPos)} → ${coordToAlgebraic(secondPos)}`
+      : ` on ${coordToAlgebraic(targetPos)}`
+    : '';
 
   pushLog(next, {
     actor: color,
@@ -1822,8 +2090,9 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
     sfxId: card.sfxId,
     targetPos,
     sceneChangedTo,
-    summaryPt: `${actor.displayName} invocou ${card.name['pt-BR']}${targetPos ? ` em ${coordToAlgebraic(targetPos)}` : ''}.`,
-    summaryEn: `${actor.displayName} invoked ${card.name.en}${targetPos ? ` on ${coordToAlgebraic(targetPos)}` : ''}.`,
+    hiddenRitualForOpponent: isHiddenRitual,
+    summaryPt: `${actor.displayName} invocou ${card.name['pt-BR']}${targetSummaryPt}.`,
+    summaryEn: `${actor.displayName} invoked ${card.name.en}${targetSummaryEn}.`,
   });
 
   return next;
@@ -2056,16 +2325,16 @@ function resolveStartOfTurnDelayedEffects(state: GameState, color: PlayerColor):
             if (!state.board[item.row][item.col] && !isSquareSealed(state, item.row, item.col)) {
               spots.push({ row: item.row, col: item.col });
             }
-            // Search outward along the 2nd rank, then adjacent open squares, to reliably summon 2 Pawns!
-            for (let dist = 1; dist < 8 && spots.length < 2; dist++) {
-              for (const dc of [dist, -dist]) {
-                if (spots.length >= 2) break;
-                const nc = item.col + dc;
-                if (inBounds(item.row, nc) && !state.board[item.row][nc] && !isSquareSealed(state, item.row, nc)) {
-                  spots.push({ row: item.row, col: nc });
-                }
-              }
+            if (
+              item.secondRow !== undefined &&
+              item.secondCol !== undefined &&
+              !(item.secondRow === item.row && item.secondCol === item.col) &&
+              !state.board[item.secondRow][item.secondCol] &&
+              !isSquareSealed(state, item.secondRow, item.secondCol)
+            ) {
+              spots.push({ row: item.secondRow, col: item.secondCol });
             }
+            // Fallback to adjacent open square if a chosen spot became occupied before waking
             if (spots.length < 2) {
               for (const adj of getAdjacentSquares({ row: item.row, col: item.col }, 1)) {
                 if (spots.length >= 2) break;
@@ -2185,11 +2454,70 @@ function resolveStartOfTurnDelayedEffects(state: GameState, color: PlayerColor):
   }
 }
 
-function executePassTurn(state: GameState): GameState {
+function executeBloodSacrifice(state: GameState, action: BloodSacrificeAction): GameState {
+  if (state.winner || state.pendingPromotion) return state;
+  const color = state.turn;
+  const currentActor = state.players[color];
+  if (currentActor.bloodSacrificeUsedThisTurn) return state;
+
+  if (action.kind === 'draw_card') {
+    const cost = GAME_BALANCE.bloodSacrificeDrawCost;
+    if (currentActor.hp <= cost) return state;
+    const next = cloneState(state);
+    const actor = next.players[color];
+    actor.hp -= cost;
+    actor.bloodSacrificeUsedThisTurn = true;
+    drawCardsForPlayer(next, color, 1);
+    pushLog(next, {
+      actor: color,
+      type: 'blood_sacrifice',
+      vfxId: 'blood_chalice',
+      sfxId: 'blood_sacrifice',
+      bloodDamage: cost,
+      summaryPt: `${actor.displayName} realizou Sacrifício de Sangue (-${cost} PV) e comprou +1 carta.`,
+      summaryEn: `${actor.displayName} performed Blood Sacrifice (-${cost} HP) and drew +1 card.`,
+    });
+    return next;
+  }
+
+  // Revive piece from graveyard at 2x Blood cost (King strictly forbidden!)
+  if ((action.pieceType as PieceType) === 'king') return state;
+  const cost = getBloodSacrificeReviveCost(action.pieceType);
+  if (cost === null || currentActor.hp <= cost) return state;
+  if (!currentActor.graveyard.includes(action.pieceType)) return state;
+  const { row, col } = action.targetPos;
+  if (!inBounds(row, col) || state.board[row][col] || isSquareSealed(state, row, col)) {
+    return state;
+  }
+
+  const next = cloneState(state);
+  const actor = next.players[color];
+  const gyIdx = actor.graveyard.indexOf(action.pieceType);
+  if (gyIdx < 0) return state;
+  actor.graveyard.splice(gyIdx, 1);
+  actor.hp -= cost;
+  actor.bloodSacrificeUsedThisTurn = true;
+  next.board[row][col] = makePiece(action.pieceType, color, `bsac_${next.seq}`);
+
+  pushLog(next, {
+    actor: color,
+    type: 'blood_sacrifice',
+    pieceType: action.pieceType,
+    targetPos: action.targetPos,
+    vfxId: 'crypt_rise',
+    sfxId: 'blood_sacrifice',
+    bloodDamage: cost,
+    summaryPt: `${actor.displayName} sacrificou -${cost} PV e reviveu ${PIECE_LOG_NAME_PT[action.pieceType]} em ${coordToAlgebraic(action.targetPos)}!`,
+    summaryEn: `${actor.displayName} sacrificed -${cost} HP and revived ${PIECE_LOG_NAME_EN[action.pieceType]} on ${coordToAlgebraic(action.targetPos)}!`,
+  });
+  return next;
+}
+
+function executePassTurn(state: GameState, reason: 'manual' | 'timeout' = 'manual'): GameState {
   if (state.winner || state.pendingPromotion) return state;
 
-  // Player must move first UNLESS they have literally zero legal moves on board (e.g. all shackled)
-  if (state.turnPhase === 'pre_move') {
+  // Player must move first UNLESS timeout expired OR literally zero legal moves on board (e.g. all shackled)
+  if (reason !== 'timeout' && state.turnPhase === 'pre_move') {
     const anyMoves = getAllLegalMovesForColor(state, state.turn);
     if (anyMoves.length > 0) return state;
   }
@@ -2197,6 +2525,32 @@ function executePassTurn(state: GameState): GameState {
   const next = cloneState(state);
   const endingColor = next.turn;
   const startingColor = oppositeColor(endingColor);
+
+  if (reason === 'timeout') {
+    pushLog(next, {
+      actor: endingColor,
+      type: 'timeout',
+      sfxId: 'check_bell',
+      summaryPt: `Tempo esgotado! Turno de ${next.players[endingColor].displayName} encerrado automaticamente.`,
+      summaryEn: `Time expired! ${next.players[endingColor].displayName}'s turn ended automatically.`,
+    });
+  }
+
+  // Blood Decree continuous check bleed: if ending player left their King in check for the turn, drain -2 PV / +1 Mana!
+  if (next.era === 'blood_decree' && isKingInCheck(next, endingColor)) {
+    const bleed = applyKingCheckDrain(next, endingColor, startingColor);
+    pushLog(next, {
+      actor: startingColor,
+      type: 'royal_bleed',
+      vfxId: 'blood_harvest',
+      sfxId: 'blood_decree_bell',
+      bloodDamage: bleed.bloodDamage,
+      manaGained: bleed.manaGained,
+      summaryPt: `Sangria do Xeque! Rei de ${next.players[endingColor].displayName} seguiu em xeque (-${bleed.bloodDamage} PV · +${bleed.manaGained} Mana).`,
+      summaryEn: `Check Bleed! ${next.players[endingColor].displayName}'s King remained in check (-${bleed.bloodDamage} HP · +${bleed.manaGained} Mana).`,
+    });
+    if (next.winner) return next;
+  }
 
   // Decrement shackles & queen-mode on the player whose turn just ended
   for (let r = 0; r < 8; r++) {
@@ -2237,17 +2591,27 @@ function executePassTurn(state: GameState): GameState {
 
   // Advance round counter when Black passes to White
   next.eraShiftBanner = false;
+  let justEnteredBloodDecree = false;
   if (endingColor === 'black') {
     next.roundNumber += 1;
     if (next.era === 'crown_era' && next.roundNumber > GAME_BALANCE.checkmateEraRounds) {
       next.era = 'blood_decree';
       next.eraShiftBanner = true;
+      justEnteredBloodDecree = true;
+      const openingReserve = getManaReserveForRound(next.roundNumber);
+      for (const col of ['white', 'black'] as const) {
+        next.players[col].mana = Math.min(
+          next.players[col].maxMana,
+          GAME_BALANCE.bloodDecreeOpeningMana,
+        );
+        next.players[col].manaReserve = openingReserve;
+      }
       pushLog(next, {
         actor: startingColor,
         type: 'era_shift',
         sfxId: 'blood_decree_bell',
-        summaryPt: `O DECRETO DO SANGUE começou (Rodada ${next.roundNumber})! O Xeque-Mate morreu — vença por 0 PV!`,
-        summaryEn: `THE BLOOD DECREE has begun (Round ${next.roundNumber})! Checkmate is dead — win by 0 HP!`,
+        summaryPt: `O DECRETO DO SANGUE começou (Rodada ${next.roundNumber})! Cartas liberadas com 6 de Mana · Rei vulnerável (-15 PV) · vença zerando 45 PV!`,
+        summaryEn: `THE BLOOD DECREE has begun (Round ${next.roundNumber})! Cards unlocked with 6 Mana · King vulnerable (-15 HP) · win by draining 45 HP!`,
       });
     }
   }
@@ -2261,20 +2625,36 @@ function executePassTurn(state: GameState): GameState {
   const incoming = next.players[startingColor];
   incoming.instantPlayedThisTurn = false;
   incoming.postMoveCardPlayedThisTurn = false;
+  incoming.bloodSacrificeUsedThisTurn = false;
+  incoming.extraMovesRemaining = 0;
 
   // 1) Resolve pending Vigils (ally) & Omens (enemy) owned by starting player
   resolveStartOfTurnDelayedEffects(next, startingColor);
   if (next.winner) return next;
 
-  // 2) Passive Mana + pending bonus Mana
-  incoming.mana = Math.min(
-    incoming.maxMana,
-    incoming.mana + GAME_BALANCE.passiveManaPerTurn + incoming.pendingNextTurnMana,
-  );
+  // 2) Hearthstone-style Mana Reserve delivery (R1–3 = 0, R4 opening = 6 already granted, R5+ = manaReserve)
+  const reserve = getManaReserveForRound(next.roundNumber);
+  incoming.manaReserve = reserve;
+  if (next.era === 'blood_decree') {
+    const isRound4OpeningTurn =
+      next.roundNumber === GAME_BALANCE.checkmateEraRounds + 1;
+    if (justEnteredBloodDecree || isRound4OpeningTurn) {
+      // Round 4 opening turn already granted 6 opening Mana; only apply any bonus nextTurnMana
+      incoming.mana = Math.min(incoming.maxMana, incoming.mana + incoming.pendingNextTurnMana);
+    } else {
+      incoming.mana = Math.min(
+        incoming.maxMana,
+        incoming.mana + reserve + incoming.pendingNextTurnMana,
+      );
+    }
+  }
   incoming.pendingNextTurnMana = 0;
 
-  // 3) Draw 1 card (or burn in the candle if hand has 8 cards!)
-  drawCardsForPlayer(next, startingColor, GAME_BALANCE.drawCardsPerTurn);
+  // 3) Draw 1 card (symmetric: R1=1 card each, R2=2, R3=3, R4=4, R5+=+1/turn)
+  const isBlackRound1Opening = next.roundNumber === 1 && startingColor === 'black';
+  if (!isBlackRound1Opening) {
+    drawCardsForPlayer(next, startingColor, GAME_BALANCE.drawCardsPerTurn);
+  }
 
   // Update check status for the incoming player (warning only — never locks movement!)
   if (!next.winner) {
@@ -2290,8 +2670,161 @@ function executePassTurn(state: GameState): GameState {
   return next;
 }
 
+function executeSandboxMutate(state: GameState, mutation: SandboxMutation): GameState {
+  if (state.mode !== 'sandbox') return state;
+  const next = cloneState(state);
+
+  switch (mutation.kind) {
+    case 'set_era': {
+      next.era = mutation.era;
+      next.roundNumber =
+        mutation.roundNumber ??
+        (mutation.era === 'crown_era' ? 1 : GAME_BALANCE.checkmateEraRounds + 1);
+      const res = getManaReserveForRound(next.roundNumber);
+      next.players.white.manaReserve = res;
+      next.players.black.manaReserve = res;
+      if (mutation.era === 'blood_decree') {
+        next.players.white.mana = Math.max(next.players.white.mana, GAME_BALANCE.bloodDecreeOpeningMana);
+        next.players.black.mana = Math.max(next.players.black.mana, GAME_BALANCE.bloodDecreeOpeningMana);
+      } else {
+        next.players.white.mana = 0;
+        next.players.black.mana = 0;
+      }
+      next.winner = null;
+      next.winReason = null;
+      next.status = isKingInCheck(next, next.turn) ? 'check' : 'playing';
+      break;
+    }
+    case 'set_hp': {
+      const p = next.players[mutation.color];
+      p.hp = Math.max(1, Math.min(p.maxHp, Math.round(mutation.hp)));
+      next.winner = null;
+      next.winReason = null;
+      next.status = isKingInCheck(next, next.turn) ? 'check' : 'playing';
+      break;
+    }
+    case 'set_mana': {
+      const p = next.players[mutation.color];
+      if (mutation.maxMana !== undefined) {
+        p.maxMana = Math.max(1, Math.min(10, Math.round(mutation.maxMana)));
+      }
+      p.mana = Math.max(0, Math.min(p.maxMana, Math.round(mutation.mana)));
+      break;
+    }
+    case 'add_card': {
+      if (getCardById(mutation.cardId)) {
+        const p = next.players[mutation.color];
+        if (p.hand.length >= GAME_BALANCE.maxHandSize) {
+          spliceHandCard(p, 0);
+        }
+        p.hand.push(mutation.cardId);
+      }
+      break;
+    }
+    case 'clear_hand': {
+      next.players[mutation.color].hand = [];
+      next.players[mutation.color].revealedHandIndices = [];
+      break;
+    }
+    case 'place_piece': {
+      if (inBounds(mutation.pos.row, mutation.pos.col)) {
+        next.board[mutation.pos.row][mutation.pos.col] = makePiece(
+          mutation.pieceType,
+          mutation.color,
+          `sb_${next.seq}`,
+        );
+        next.status = isKingInCheck(next, next.turn) ? 'check' : 'playing';
+      }
+      break;
+    }
+    case 'remove_piece': {
+      if (inBounds(mutation.pos.row, mutation.pos.col)) {
+        const existing = next.board[mutation.pos.row][mutation.pos.col];
+        if (existing) {
+          next.players[existing.color].graveyard.push(existing.type);
+          next.board[mutation.pos.row][mutation.pos.col] = null;
+          next.status = isKingInCheck(next, next.turn) ? 'check' : 'playing';
+        }
+      }
+      break;
+    }
+    case 'teleport_piece': {
+      if (
+        inBounds(mutation.from.row, mutation.from.col) &&
+        inBounds(mutation.to.row, mutation.to.col) &&
+        !posEquals(mutation.from, mutation.to)
+      ) {
+        const moving = next.board[mutation.from.row][mutation.from.col];
+        if (moving) {
+          const captured = next.board[mutation.to.row][mutation.to.col];
+          if (captured) {
+            next.players[captured.color].graveyard.push(captured.type);
+          }
+          next.board[mutation.from.row][mutation.from.col] = null;
+          next.board[mutation.to.row][mutation.to.col] = moving;
+          next.lastMove = { from: mutation.from, to: mutation.to };
+          next.status = isKingInCheck(next, next.turn) ? 'check' : 'playing';
+        }
+      }
+      break;
+    }
+    case 'add_graveyard': {
+      next.players[mutation.color].graveyard.push(mutation.pieceType);
+      break;
+    }
+    case 'apply_piece_effect': {
+      if (inBounds(mutation.pos.row, mutation.pos.col)) {
+        const p = next.board[mutation.pos.row][mutation.pos.col];
+        if (p) {
+          if (mutation.effect === 'aegis') {
+            p.shieldCharges = Math.max(1, p.shieldCharges + 1);
+            p.shieldTurns = Math.max(2, p.shieldTurns);
+          } else if (mutation.effect === 'iron_maiden') {
+            p.shackledTurns = Math.max(2, p.shackledTurns);
+          } else if (mutation.effect === 'thorns') {
+            p.thornTurns = Math.max(2, p.thornTurns);
+            p.thornDamage = 4;
+          } else if (mutation.effect === 'clear') {
+            p.shieldCharges = 0;
+            p.shieldTurns = 0;
+            p.shackledTurns = 0;
+            p.thornTurns = 0;
+            p.thornDamage = 0;
+            p.counterShackleTurns = 0;
+            p.queenModeTurns = 0;
+            p.consecratedTurns = 0;
+          }
+        }
+      }
+      break;
+    }
+    case 'force_turn': {
+      next.turn = mutation.color;
+      next.turnPhase = mutation.phase ?? 'pre_move';
+      next.players[mutation.color].instantPlayedThisTurn = false;
+      next.players[mutation.color].postMoveCardPlayedThisTurn = false;
+      next.players[mutation.color].bloodSacrificeUsedThisTurn = false;
+      break;
+    }
+    case 'skip_turn': {
+      return executePassTurn(next, 'timeout');
+    }
+    case 'reset_board': {
+      return createInitialGameState({
+        mode: 'sandbox',
+        whiteName: next.players.white.displayName,
+        blackName: next.players.black.displayName,
+        seed: next.seed + 11,
+      });
+    }
+  }
+
+  next.seq += 1;
+  return next;
+}
+
 // ============================================================================
-// SINGLE UNIFIED DISPATCHER (Used by UI, Tactical AI, Local & P2P Network!)
+// SINGLE UNIFIED DISPATCHER (Used by UI, Tactical AI, Local, Sandbox & P2P!)
 // ============================================================================
 
 export function dispatchGameAction(state: GameState, action: GameAction): GameState {
@@ -2307,7 +2840,11 @@ export function dispatchGameAction(state: GameState, action: GameAction): GameSt
     }
     case 'PLAY_CARD':
       return executePlayCard(state, action.payload);
+    case 'BLOOD_SACRIFICE':
+      return executeBloodSacrifice(state, action);
     case 'PASS_TURN':
-      return executePassTurn(state);
+      return executePassTurn(state, action.reason);
+    case 'SANDBOX_MUTATE':
+      return executeSandboxMutate(state, action.mutation);
   }
 }

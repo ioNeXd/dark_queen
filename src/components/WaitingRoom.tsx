@@ -9,6 +9,7 @@
 import React, { useMemo, useState } from 'react';
 import { CLASS_DECK_PRESETS } from '../data/cards';
 import { getCharacterById, TITLE_KEY_ART_URL } from '../data/scenes';
+import { validateDeckCardIds } from '../game/deckValidation';
 import { getDict, pickText } from '../i18n';
 import { buildInviteUrl, type P2PLobbySnapshot, type P2PStatus } from '../net/p2p';
 import type { CustomDeck, Locale } from '../game/types';
@@ -24,7 +25,9 @@ interface WaitingRoomProps {
   customDecks: CustomDeck[];
   startingDuel: boolean;
   onToggleReady: () => void;
+  onHostSelectDeck?: (deck: { deckId: string; deckName: string; deckIds: string[] }) => void;
   onGuestSelectDeck: (deck: { deckId: string; deckName: string; deckIds: string[] }) => void;
+  onOpenDeckBuilder?: () => void;
   onRetryJoin?: () => void;
   onLeaveRoom: () => void;
 }
@@ -38,7 +41,9 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
   customDecks,
   startingDuel,
   onToggleReady,
+  onHostSelectDeck,
   onGuestSelectDeck,
+  onOpenDeckBuilder,
   onRetryJoin,
   onLeaveRoom,
 }) => {
@@ -51,11 +56,13 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
       name: pickText(p.name, locale),
       cardIds: p.cardIds,
     }));
-    const customs = customDecks.map((d) => ({
-      id: d.id,
-      name: `★ ${d.name} (${d.cardIds.length})`,
-      cardIds: d.cardIds,
-    }));
+    const customs = customDecks
+      .filter((d) => validateDeckCardIds(d.cardIds).valid)
+      .map((d) => ({
+        id: d.id,
+        name: `★ ${d.name} (${d.cardIds.length})`,
+        cardIds: d.cardIds,
+      }));
     return [...presets, ...customs];
   }, [customDecks, locale]);
 
@@ -344,12 +351,52 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                 <div className="text-[11px] text-[#A29BA8] truncate">
                   {lobby.deckPlayMode === 'random_all'
                     ? isPt
-                      ? 'Todas as 52 cartas'
-                      : 'All 52 cards'
+                      ? 'Todas as 54 cartas'
+                      : 'All 54 cards'
                     : lobby.hostDeckName}
                 </div>
               </div>
             </div>
+
+            {role === 'host' && lobby.deckPlayMode === 'decks' && onHostSelectDeck && (
+              <div className="mt-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-display uppercase tracking-wider text-[#B8B2A6]">
+                    {isPt ? 'Seu Baralho (30–54)' : 'Your Deck (30–54)'}
+                  </span>
+                  {onOpenDeckBuilder && (
+                    <button
+                      type="button"
+                      onClick={onOpenDeckBuilder}
+                      className="text-[10px] font-display font-semibold uppercase text-[#F6DE8D] hover:underline cursor-pointer"
+                    >
+                      + {isPt ? 'Montar' : 'Build'}
+                    </button>
+                  )}
+                </div>
+                <select
+                  data-testid="host-waiting-deck-select"
+                  disabled={startingDuel}
+                  value={deckOptions.find((d) => d.name === lobby.hostDeckName)?.id ?? deckOptions[0]?.id ?? ''}
+                  onChange={(e) => {
+                    const found = deckOptions.find((d) => d.id === e.target.value);
+                    if (!found) return;
+                    onHostSelectDeck({
+                      deckId: found.id,
+                      deckName: found.name,
+                      deckIds: [...found.cardIds],
+                    });
+                  }}
+                  className="w-full px-2.5 py-1.5 min-h-[34px] bg-[#09090D] border border-[#D4AF37]/45 rounded-[3px] text-[11px] text-[#F4EFE6] disabled:opacity-50"
+                >
+                  {deckOptions.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="mt-3 pt-2.5 border-t border-[#D4AF37]/20 flex items-center justify-between">
               <span className="text-[11px] uppercase tracking-wider text-[#9E978E]">
@@ -405,19 +452,30 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                     <div className="text-[11px] text-[#A29BA8] truncate">
                       {lobby.deckPlayMode === 'random_all'
                         ? isPt
-                          ? 'Todas as 52 cartas (Aleatório)'
-                          : 'All 52 cards (Random)'
+                          ? 'Todas as 54 cartas (Aleatório)'
+                          : 'All 54 cards (Random)'
                         : lobby.guestDeckName || deckOptions[0]?.name}
                     </div>
                   </div>
                 </div>
 
-                {/* Only when the Host created a "Com Baralhos" room may the Guest pick their deck inside the Waiting Room */}
+                {/* Only when the Host created a "Com Baralhos" room may the Guest pick/build their deck inside the Waiting Room */}
                 {role === 'guest' && lobby.deckPlayMode === 'decks' && (
-                  <label className="mt-2.5 block space-y-1">
-                    <span className="text-[10px] font-display uppercase tracking-wider text-[#B8B2A6]">
-                      {isPt ? 'Seu Baralho (Modo Com Baralhos)' : 'Your Deck (Decks Mode)'}
-                    </span>
+                  <div className="mt-2.5 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-display uppercase tracking-wider text-[#B8B2A6]">
+                        {isPt ? 'Seu Baralho (30–54)' : 'Your Deck (30–54)'}
+                      </span>
+                      {onOpenDeckBuilder && (
+                        <button
+                          type="button"
+                          onClick={onOpenDeckBuilder}
+                          className="text-[10px] font-display font-semibold uppercase text-[#F6DE8D] hover:underline cursor-pointer"
+                        >
+                          + {isPt ? 'Montar' : 'Build'}
+                        </button>
+                      )}
+                    </div>
                     <select
                       data-testid="guest-waiting-deck-select"
                       disabled={startingDuel}
@@ -439,7 +497,7 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
                         </option>
                       ))}
                     </select>
-                  </label>
+                  </div>
                 )}
 
                 <div className="mt-3 pt-2.5 border-t border-[#D4AF37]/20 flex items-center justify-between">

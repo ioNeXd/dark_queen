@@ -10,8 +10,9 @@
 
 import React, { useMemo, useState } from 'react';
 import { GAME_BALANCE } from '../config/balance';
-import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
+import { ALL_CARD_IDS, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
 import { TITLE_KEY_ART_URL } from '../data/scenes';
+import { validateDeckCardIds } from '../game/deckValidation';
 import { getDict, pickText, SUPPORTED_LOCALES } from '../i18n';
 import type { P2PStatus } from '../net/p2p';
 import type {
@@ -42,6 +43,7 @@ interface MainMenuProps {
   p2pError: string | null;
   onUpdatePrefs: (next: UserPreferences) => void;
   onStartMatch: (config: StartMatchConfig) => void;
+  onStartSandbox: () => void;
   onHostP2PRoom: (opts: {
     deckPlayMode: DeckPlayMode;
     hostName: string;
@@ -53,13 +55,14 @@ interface MainMenuProps {
     guestName: string;
   }) => void;
   onCancelP2P: () => void;
-  onOpenCatalog: () => void;
+  onOpenCatalog: (initialTab?: 'catalog' | 'builder') => void;
+  onOpenGlossary: () => void;
   onOpenTutorial: () => void;
   onOpenSettings: () => void;
 }
 
 const SHOWCASE_CARD_IDS = [
-  'sovereign_crown_war',         // Instantânea (Amarelo)
+  'sovereign_crown_war',         // Súbito (Amarelo)
   'empress_crypt_call',          // Ritual (Vermelho)
   'hierophant_candle_sanctuary', // Vigília (Azul)
   'tower_belfry_collapse',       // Presságio (Laranja Fúnebre)
@@ -73,10 +76,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   p2pError,
   onUpdatePrefs,
   onStartMatch,
+  onStartSandbox,
   onHostP2PRoom,
   onJoinP2PRoom,
   onCancelP2P,
   onOpenCatalog,
+  onOpenGlossary,
   onOpenTutorial,
   onOpenSettings,
 }) => {
@@ -109,19 +114,23 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       label: pickText(p.name, prefs.locale),
       desc: pickText(p.description, prefs.locale),
       cardIds: p.cardIds,
+      valid: true,
     }));
-    const custom = customDecks.map((d) => ({
-      id: d.id,
-      label: `${d.name} (${d.cardIds.length})`,
-      desc: prefs.locale === 'pt-BR' ? 'Baralho personalizado' : 'Custom deck',
-      cardIds: d.cardIds,
-    }));
+    const custom = customDecks
+      .filter((d) => validateDeckCardIds(d.cardIds).valid)
+      .map((d) => ({
+        id: d.id,
+        label: `★ ${d.name} (${d.cardIds.length})`,
+        desc: prefs.locale === 'pt-BR' ? 'Baralho personalizado' : 'Custom deck',
+        cardIds: d.cardIds,
+        valid: true,
+      }));
     return [...presets, ...custom];
   }, [customDecks, prefs.locale]);
 
   const resolveDeckIds = (choiceId: string): string[] => {
-    if (deckPlayMode === 'random_all') return [...ALL_52_CARD_IDS];
-    return allDeckOptions.find((d) => d.id === choiceId)?.cardIds ?? [...ALL_52_CARD_IDS];
+    if (deckPlayMode === 'random_all') return [...ALL_CARD_IDS];
+    return allDeckOptions.find((d) => d.id === choiceId)?.cardIds ?? [...ALL_CARD_IDS];
   };
 
   const resolveDeckLabel = (choiceId: string): string => {
@@ -164,8 +173,19 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const renderCardModeSelector = (showSecondDeck: boolean) => (
     <div className="space-y-2.5">
-      <div className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
-        {t.setup.cardModeLabel}
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
+          {t.setup.cardModeLabel}
+        </span>
+        {deckPlayMode === 'decks' && (
+          <button
+            type="button"
+            onClick={() => onOpenCatalog('builder')}
+            className="text-[11px] font-display font-semibold uppercase tracking-wider text-[#F6DE8D] hover:underline cursor-pointer"
+          >
+            + {t.catalog.deckBuilder}
+          </button>
+        )}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <button
@@ -247,7 +267,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           className="w-full h-full object-cover object-[66%_26%] opacity-100"
         />
 
-        {/* Balanced left-side readability scrim that leaves the Dark Queen, eclipse & floating chess pieces crisp and vibrant */}
+        {/* Balanced left-side readability scrim */}
         <div
           className="absolute inset-0"
           style={{
@@ -307,24 +327,24 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Center Stage: Left Carved Obsidian Command Altar + Right Gothic Tarot Showcase */}
       <div className="relative z-20 flex-1 flex items-center justify-between px-4 sm:px-10 lg:px-14 max-w-[1400px] w-full mx-auto gap-8 min-h-0">
-        {/* Left Carved Obsidian & Brass Altar Card (matching OpponentStage & Chessboard framing) */}
-        <section className="relative w-full max-w-[448px] p-5 sm:p-6 rounded-[6px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#16141E]/95 via-[#0F0E15]/96 to-[#09080D]/96 shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_40px_rgba(212,175,55,0.08)]">
+        {/* Left Carved Obsidian & Brass Altar Card */}
+        <section className="relative w-full max-w-[454px] p-5 sm:p-6 rounded-[6px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#16141E]/95 via-[#0F0E15]/96 to-[#09080D]/96 shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_40px_rgba(212,175,55,0.08)]">
           {/* Inner engraved brass trim line */}
           <div className="pointer-events-none absolute inset-[5px] border border-[#D4AF37]/20 rounded-[3px]" />
           {renderCornerBrackets()}
 
-          <div className="relative z-10 space-y-4">
+          <div className="relative z-10 space-y-3.5">
             {/* Crown Emblem + Official Title: DARK QUEEN */}
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <div className="flex items-center gap-3.5">
                 <div className="p-1.5 rounded-[4px] border border-[#D4AF37]/50 bg-[#0B0A0F] shadow-[inset_0_0_16px_rgba(212,175,55,0.16)]">
-                  <DarkQueenCrownLogo className="w-11 h-11 shrink-0" />
+                  <DarkQueenCrownLogo className="w-10 h-10 shrink-0" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-[0.14em] text-[#F4EFE6] leading-none">
                     {t.appName}
                   </h1>
-                  <div className="flex items-center gap-2 mt-2">
+                  <div className="flex items-center gap-2 mt-1.5">
                     <div className="h-[1px] flex-1 bg-gradient-to-r from-[#D4AF37] via-[#D4AF37]/45 to-transparent" />
                     <span className="text-[10px] text-[#E8C96B]" aria-hidden="true">◆</span>
                   </div>
@@ -333,7 +353,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <p className="text-xs sm:text-[13px] text-[#C8C2B6] leading-relaxed">{t.tagline}</p>
             </div>
 
-            {/* Player Chest Badge Nameplate Input (styled like in-game NOCTIS plaque) */}
+            {/* Player Chest Badge Nameplate Input */}
             <label className="block space-y-1">
               <span className="block text-[10px] font-display uppercase tracking-[0.18em] text-[#E8C96B]">
                 {t.menu.badgeLabel}
@@ -345,7 +365,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   value={prefs.playerName}
                   onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
                   placeholder={GAME_BALANCE.defaultPlayerBadgeName}
-                  className="w-full px-3.5 py-2 min-h-[42px] bg-[#09080D] border border-[#D4AF37]/55 focus:border-[#F6DE8D] rounded-[3px] font-display text-sm font-bold tracking-[0.18em] uppercase text-[#F6DE8D] placeholder-[#6E6976] focus:outline-none shadow-[inset_0_2px_10px_rgba(0,0,0,0.8)]"
+                  className="w-full px-3.5 py-2 min-h-[40px] bg-[#09080D] border border-[#D4AF37]/55 focus:border-[#F6DE8D] rounded-[3px] font-display text-sm font-bold tracking-[0.18em] uppercase text-[#F6DE8D] placeholder-[#6E6976] focus:outline-none shadow-[inset_0_2px_10px_rgba(0,0,0,0.8)]"
                 />
               </div>
             </label>
@@ -356,7 +376,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 type="button"
                 data-start="true"
                 onClick={() => setSubModal('bot')}
-                className="group w-full flex items-center justify-between px-4 py-3 min-h-[48px] bg-gradient-to-r from-[#D4AF37] via-[#E5C45F] to-[#D4AF37] hover:brightness-110 text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] border border-[#FFF0B3]/70 shadow-[0_8px_26px_rgba(212,175,55,0.3)] transition-all cursor-pointer"
+                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[46px] bg-gradient-to-r from-[#D4AF37] via-[#E5C45F] to-[#D4AF37] hover:brightness-110 text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] border border-[#FFF0B3]/70 shadow-[0_8px_26px_rgba(212,175,55,0.3)] transition-all cursor-pointer"
               >
                 <span>♟ {t.menu.playBot}</span>
                 <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -365,7 +385,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <button
                 type="button"
                 onClick={() => setSubModal('local')}
-                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[42px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
               >
                 <span>⚔ {t.menu.playLocal}</span>
                 <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -375,32 +395,52 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 type="button"
                 data-testid="open-p2p-btn"
                 onClick={() => setSubModal('p2p')}
-                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[42px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
               >
                 <span>✦ {t.menu.onlineRoom}</span>
                 <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
               </button>
 
-              {/* Secondary Utilities: Catalog, Tutorial, Settings */}
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#D4AF37]/20">
+              <button
+                type="button"
+                data-testid="open-sandbox-btn"
+                onClick={onStartSandbox}
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[40px] bg-[#171224]/95 hover:bg-[#221A34] border border-[#A78BFA]/50 hover:border-[#C4B5FD] text-[#E9D5FF] font-display text-xs font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+              >
+                <span>⚗ {prefs.locale === 'pt-BR' ? 'Modo Sandbox (Testar)' : 'Sandbox Mode (Dev)'}</span>
+                <span className="text-[#C4B5FD] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
+              </button>
+
+              {/* Secondary Utilities: Catalog, Glossary, Tutorial, Settings */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#D4AF37]/20">
                 <button
                   type="button"
-                  onClick={onOpenCatalog}
-                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                  data-testid="open-catalog-btn"
+                  onClick={() => onOpenCatalog('catalog')}
+                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
                 >
                   {t.menu.catalog}
                 </button>
                 <button
                   type="button"
+                  data-testid="open-glossary-btn"
+                  onClick={onOpenGlossary}
+                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
+                >
+                  {prefs.locale === 'pt-BR' ? 'Glossário' : 'Glossary'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="open-tutorial-btn"
                   onClick={onOpenTutorial}
-                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
                 >
                   {t.menu.tutorial}
                 </button>
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="px-2 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[11px] font-display font-semibold uppercase tracking-wider rounded-[3px] transition-colors cursor-pointer"
+                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
                 >
                   {t.menu.settings}
                 </button>

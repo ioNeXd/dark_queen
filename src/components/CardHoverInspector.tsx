@@ -8,15 +8,18 @@
 
 import React from 'react';
 import { getCardArtPlate } from '../data/cardArtwork';
+import { EFFECTS_REGISTRY, extractMentionedEffectIds } from '../data/effectsRegistry';
 import { SCENE_REGISTRY } from '../data/scenes';
 import { getDict, pickText } from '../i18n';
 import type { CardDefinition, Locale } from '../game/types';
+import { EffectRichText } from './EffectRichText';
 import { CardMotifIllustration } from './WoodcutArt';
 
 interface CardHoverInspectorProps {
   card: CardDefinition | null;
   locale: Locale;
   contextNote?: string;
+  unplayableReason?: string;
 }
 
 const TIMING_STYLE: Record<
@@ -49,6 +52,7 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
   card,
   locale,
   contextNote,
+  unplayableReason,
 }) => {
   if (!card) return null;
 
@@ -58,18 +62,19 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
   const cardDesc = pickText(card.description, locale);
   const scene = card.sceneId ? SCENE_REGISTRY[card.sceneId] : null;
   const tStyle = TIMING_STYLE[card.timing];
+  const mentionedEffects = extractMentionedEffectIds(cardDesc).slice(0, 3);
 
   return (
     <aside
       aria-live="off"
       data-testid="card-hover-inspector"
-      className={`pointer-events-none fixed left-4 top-1/2 -translate-y-1/2 z-50 w-[276px] rounded-[6px] bg-gradient-to-b from-[#16141C] via-[#0F0E14] to-[#0A090E] border-2 overflow-hidden transition-opacity duration-150 ${tStyle.frame}`}
+      className={`pointer-events-none fixed left-4 top-1/2 -translate-y-1/2 z-50 w-[284px] rounded-[6px] bg-gradient-to-b from-[#16141C] via-[#0F0E14] to-[#0A090E] border-2 overflow-hidden transition-opacity duration-150 ${tStyle.frame}`}
     >
       {/* Inner ornate timing-tinted hairline */}
       <div className={`pointer-events-none absolute inset-[4px] border rounded-[3px] z-20 ${tStyle.hairline}`} />
 
       {/* Top Art Stage */}
-      <div className="relative h-[176px] w-full overflow-hidden bg-[#08080A] border-b border-[#D4AF37]/40">
+      <div className="relative h-[164px] w-full overflow-hidden bg-[#08080A] border-b border-[#D4AF37]/40">
         <img
           src={plate.imageUrl}
           alt={cardName}
@@ -123,7 +128,14 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
       </div>
 
       {/* Full Untruncated Effect & Timing Breakdown */}
-      <div className="relative z-10 p-3.5 space-y-2.5">
+      <div className="relative z-10 p-3.5 space-y-2">
+        {/* Unplayable Reason Banner when card is dimmed */}
+        {unplayableReason && (
+          <div className="px-2.5 py-1.5 rounded-[3px] bg-[#241215] border border-[#E05252]/70 text-[11px] text-[#FCA5A5] font-medium leading-snug">
+            🔒 {unplayableReason}
+          </div>
+        )}
+
         {/* Unboxed clean metadata line */}
         <div className="flex items-center gap-1.5 text-[11px] font-semibold">
           <span className={tStyle.text}>{t.timing[card.timing]}</span>
@@ -131,13 +143,33 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
           <span className="text-[#B8B2A6]">{t.families[card.family]}</span>
         </div>
 
-        {/* Full Description (NEVER line-clamped!) */}
-        <p className="text-[13px] text-[#F4EFE6] leading-relaxed">{cardDesc}</p>
+        {/* Full Description with Color-Coded Effect Keywords (NEVER line-clamped!) */}
+        <p className="text-[13px] text-[#F4EFE6] leading-relaxed">
+          <EffectRichText text={cardDesc} />
+        </p>
 
         {/* When can this card be played */}
         <div className="pt-2 border-t border-[#D4AF37]/20 text-[11px] text-[#B8B2A6] leading-snug">
           {t.timingDesc[card.timing]}
         </div>
+
+        {/* Mini-Glossary Reminder for Mentioned Core Effects */}
+        {mentionedEffects.length > 0 && (
+          <div className="pt-2 border-t border-[#D4AF37]/20 space-y-1">
+            {mentionedEffects.map((eid) => {
+              const eff = EFFECTS_REGISTRY[eid];
+              if (!eff) return null;
+              return (
+                <div key={eid} className="text-[10.5px] leading-snug text-[#C8C2B6]">
+                  <span className={`font-semibold ${eff.textClass}`}>
+                    ◆ {pickText(eff.name, locale)}:
+                  </span>{' '}
+                  {pickText(eff.description, locale)}
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Linked Supreme ★ Dynamic Scene */}
         {card.isSupreme && scene && (

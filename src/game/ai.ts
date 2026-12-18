@@ -85,18 +85,55 @@ function buildBestPayloadForCard(
     return { cardIndex };
   }
 
+  if (scope === 'hand_card_and_choice') {
+    const me = state.players[color];
+    if (me.hand.length < 2) return null;
+    // Discard the highest-cost other card (or index 0/1)
+    let discardIdx = -1;
+    let worstCost = -1;
+    for (let i = 0; i < me.hand.length; i++) {
+      if (i === cardIndex) continue;
+      const c = getCardById(me.hand[i]);
+      const cost = c?.cost ?? 0;
+      if (cost > worstCost) {
+        worstCost = cost;
+        discardIdx = i;
+      }
+    }
+    if (discardIdx < 0) return null;
+    const choice =
+      me.hp <= me.maxHp - 8 ? 'heal_hp' : me.mana <= 4 ? 'gain_mana' : 'extra_move';
+    return { cardIndex, discardCardIndex: discardIdx, discardChoice: choice };
+  }
+
   const targets = getValidCardTargets(state, color, card);
   if (targets.length === 0) return null;
 
+  if (scope === 'ally_and_king_adjacent') {
+    const piecePos = targets[0];
+    const kingAdj = getValidCardTargets(state, color, card, piecePos);
+    if (kingAdj.length === 0) return null;
+    return { cardIndex, targetPos: piecePos, secondTargetPos: kingAdj[0] };
+  }
+
   if (scope === 'two_ally_pieces') {
     if (targets.length < 2) return null;
-    // Prefer swapping king-adjacent or high-value back-rank piece forward
     const sorted = [...targets].sort((a, b) => {
       const pa = state.board[a.row][a.col];
       const pb = state.board[b.row][b.col];
       return (pb ? getPieceMaterialValue(pb.type) : 0) - (pa ? getPieceMaterialValue(pa.type) : 0);
     });
     return { cardIndex, targetPos: sorted[0], secondTargetPos: sorted[sorted.length - 1] };
+  }
+
+  if (scope === 'two_empty_squares') {
+    if (targets.length < 2) return null;
+    const sorted = [...targets].sort((a, b) => {
+      const da = Math.abs(a.row - 3.5) + Math.abs(a.col - 3.5);
+      const db = Math.abs(b.row - 3.5) + Math.abs(b.col - 3.5);
+      return da - db;
+    });
+    return { cardIndex, targetPos: sorted[0], secondTargetPos: sorted[1] };
   }
 
   if (scope === 'ranged_pair') {
@@ -115,21 +152,26 @@ function buildBestPayloadForCard(
     return { cardIndex, targetPos: bestPair.shooter, secondTargetPos: bestPair.enemy };
   }
 
-  if (scope === 'graveyard_and_square') {
+  if (scope === 'graveyard_and_square' || scope === 'graveyard_and_two_squares') {
     const eligible = getEligibleGraveyardTypes(state, color, card.targetSpec.pieceTypes);
     if (eligible.length === 0) return null;
     const bestType = [...eligible].sort(
       (a, b) => getPieceMaterialValue(b) - getPieceMaterialValue(a),
     )[0];
-    // Pick most central empty spawn square
-    const bestSq = [...targets].sort(
-      (a, b) => Math.abs(a.col - 3.5) - Math.abs(b.col - 3.5),
-    )[0];
-    return { cardIndex, targetPos: bestSq, revivePieceType: bestType };
+    const sortedSq = [...targets].sort((a, b) => {
+      const da = Math.abs(a.row - 3.5) + Math.abs(a.col - 3.5);
+      const db = Math.abs(b.row - 3.5) + Math.abs(b.col - 3.5);
+      return da - db;
+    });
+    return {
+      cardIndex,
+      targetPos: sortedSq[0],
+      secondTargetPos: scope === 'graveyard_and_two_squares' ? sortedSq[1] : undefined,
+      revivePieceType: bestType,
+    };
   }
 
   if (scope === 'enemy_piece') {
-    // Target highest-value enemy piece
     const best = [...targets].sort((a, b) => {
       const pa = state.board[a.row][a.col];
       const pb = state.board[b.row][b.col];
@@ -139,7 +181,6 @@ function buildBestPayloadForCard(
   }
 
   if (scope === 'ally_piece') {
-    // Target highest-value non-shackled ally (or king if king-specific)
     const best = [...targets].sort((a, b) => {
       const pa = state.board[a.row][a.col];
       const pb = state.board[b.row][b.col];
@@ -152,7 +193,6 @@ function buildBestPayloadForCard(
 
   if (scope === 'enemy_half_square') {
     const enemy = oppositeColor(color);
-    // Pick square with most enemy pieces in 3x3 area
     let bestSq = targets[0];
     let bestScore = -1;
     for (const sq of targets) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAME_BALANCE } from '../config/balance';
-import { ALL_52_CARD_IDS, CARD_CATALOG, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
+import { GAME_BALANCE, getManaReserveForRound } from '../config/balance';
+import { ALL_CARD_IDS, CARD_CATALOG, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
 import {
   canPlayCard,
   createInitialGameState,
@@ -11,14 +11,29 @@ import {
   isKingInCheck,
 } from './engine';
 
-test('Catalog integrity: exactly 52 unique cards & valid class decks', () => {
-  assert.equal(CARD_CATALOG.length, 52);
-  assert.equal(new Set(ALL_52_CARD_IDS).size, 52);
+function makeBloodDecreeState(seed: number) {
+  const s = createInitialGameState({ mode: 'local', seed });
+  s.era = 'blood_decree';
+  s.roundNumber = GAME_BALANCE.checkmateEraRounds + 1; // Round 4
+  s.players.white.mana = 10;
+  s.players.black.mana = 10;
+  s.players.white.manaReserve = getManaReserveForRound(s.roundNumber);
+  s.players.black.manaReserve = getManaReserveForRound(s.roundNumber);
+  return s;
+}
+
+test('Catalog integrity: exactly 54 unique cards & valid class decks', () => {
+  assert.equal(CARD_CATALOG.length, 54);
+  assert.equal(new Set(ALL_CARD_IDS).size, 54);
   for (const deck of CLASS_DECK_PRESETS) {
     if (deck.id === 'full_grimoire') {
-      assert.equal(deck.cardIds.length, 52);
+      assert.equal(deck.cardIds.length, 54);
     } else {
-      assert.equal(deck.cardIds.length, 40);
+      assert.ok(
+        deck.cardIds.length >= GAME_BALANCE.minCustomDeckSize &&
+          deck.cardIds.length <= GAME_BALANCE.maxCustomDeckSize,
+        `Deck ${deck.id} has invalid size ${deck.cardIds.length}`,
+      );
     }
     for (const id of deck.cardIds) {
       assert.ok(getCardById(id), `Deck ${deck.id} references unknown card ${id}`);
@@ -26,10 +41,14 @@ test('Catalog integrity: exactly 52 unique cards & valid class decks', () => {
   }
 });
 
-test('Turn flow: moving a piece keeps turn open in post_move until PASS_TURN', () => {
+test('Turn flow: moving a piece keeps turn open in post_move until PASS_TURN; Era da Coroa starts with 1 card & 0 Mana', () => {
   let state = createInitialGameState({ mode: 'local', seed: 42 });
   assert.equal(state.turn, 'white');
   assert.equal(state.turnPhase, 'pre_move');
+  assert.equal(state.era, 'crown_era');
+  assert.equal(state.players.white.hand.length, 1);
+  assert.equal(state.players.black.hand.length, 1);
+  assert.equal(state.players.white.mana, 0);
 
   // Pawn e2 -> e4
   state = dispatchGameAction(state, {
@@ -40,16 +59,17 @@ test('Turn flow: moving a piece keeps turn open in post_move until PASS_TURN', (
   assert.equal(state.turn, 'white', 'Turn must NOT auto-end after moving a piece');
   assert.equal(state.turnPhase, 'post_move');
 
-  // Now pass turn -> becomes Black pre_move with +1 mana and +1 drawn card
+  // Pass turn -> becomes Black Round 1 pre_move (symmetric: still 1 card in R1, 0 Mana)
   state = dispatchGameAction(state, { type: 'PASS_TURN' });
   assert.equal(state.turn, 'black');
   assert.equal(state.turnPhase, 'pre_move');
-  assert.equal(state.players.black.mana, GAME_BALANCE.startingMana + GAME_BALANCE.passiveManaPerTurn);
-  assert.equal(state.players.black.hand.length, GAME_BALANCE.startingHandSize + 1);
+  assert.equal(state.players.black.mana, 0);
+  assert.equal(state.players.black.hand.length, 1);
 });
 
 test('Overdraw Candle Burn: starting turn with 8 cards burns next drawn card & records burn event', () => {
-  let state = createInitialGameState({ mode: 'local', seed: 101 });
+  let state = makeBloodDecreeState(101);
+  state.roundNumber = 5;
   // Fill Black hand to maxHandSize (8)
   while (state.players.black.hand.length < GAME_BALANCE.maxHandSize) {
     state.players.black.hand.push('folio_of_whispers');
@@ -72,8 +92,8 @@ test('Overdraw Candle Burn: starting turn with 8 cards burns next drawn card & r
   assert.equal(state.lastBurnEvent?.cardId, topCard);
 });
 
-test('Enchanted moves: Sovereign Profane Sovereign lets King move like Queen & shows enchanted destinations', () => {
-  let state = createInitialGameState({ mode: 'local', seed: 7 });
+test('Enchanted moves: Sovereign Crown War lets King move like Queen & shows enchanted destinations', () => {
+  let state = makeBloodDecreeState(7);
   // Clear pawn in front of White King (e2) and give Mana
   state.board[6][4] = null;
   state.players.white.mana = 10;
@@ -96,7 +116,7 @@ test('Enchanted moves: Sovereign Profane Sovereign lets King move like Queen & s
   assert.equal(longMove?.kind, 'enchanted_move');
 });
 
-test('Blood -> Mana conversion & King Check 80% bonus', () => {
+test('Blood -> Mana conversion on piece capture', () => {
   let state = createInitialGameState({ mode: 'local', seed: 12 });
   // Place Black pawn on d5 so White pawn on e4 can capture it
   state = dispatchGameAction(state, {
@@ -127,7 +147,7 @@ test('Blood -> Mana conversion & King Check 80% bonus', () => {
 });
 
 test('Post-move Ritual (Iron Maiden) & Summon (Ink Golem) strictly require post_move phase', () => {
-  let state = createInitialGameState({ mode: 'local', seed: 55 });
+  let state = makeBloodDecreeState(55);
   state.players.white.mana = 10;
   state.players.white.hand = ['hanged_iron_maiden', 'ink_golem_summon'];
 
@@ -157,7 +177,7 @@ test('Post-move Ritual (Iron Maiden) & Summon (Ink Golem) strictly require post_
 });
 
 test('Vigil (Ally next turn) & Omen (Enemy next turn) resolve at start of caster next turn', () => {
-  let state = createInitialGameState({ mode: 'local', seed: 88 });
+  let state = makeBloodDecreeState(88);
   state.players.white.mana = 10;
   state.players.white.hand = ['vigil_crown_march'];
 
@@ -189,23 +209,26 @@ test('Vigil (Ally next turn) & Omen (Enemy next turn) resolve at start of caster
   assert.equal(state.board[6][0], null);
 });
 
-test('Two-Era Transition: Round 6 enters O Decreto do Sangue', () => {
+test('Two-Era Transition: Round 4 enters O Decreto do Sangue with 6 opening Mana and Reserve 2', () => {
   let state = createInitialGameState({ mode: 'local', seed: 33 });
   assert.equal(state.era, 'crown_era');
 
-  // Fast-forward to end of Round 5 Black's post_move
+  // Fast-forward to end of Round 3 Black's post_move
   state.roundNumber = GAME_BALANCE.checkmateEraRounds;
   state.turn = 'black';
   state.turnPhase = 'post_move';
 
   state = dispatchGameAction(state, { type: 'PASS_TURN' });
-  assert.equal(state.roundNumber, GAME_BALANCE.checkmateEraRounds + 1);
+  assert.equal(state.roundNumber, 4);
   assert.equal(state.era, 'blood_decree');
   assert.equal(state.eraShiftBanner, true);
+  assert.equal(state.players.white.mana, GAME_BALANCE.bloodDecreeOpeningMana);
+  assert.equal(state.players.black.mana, GAME_BALANCE.bloodDecreeOpeningMana);
+  assert.equal(state.players.white.manaReserve, 2);
 });
 
-test('All 52 cards return valid target specs cleanly without runtime errors', () => {
-  const state = createInitialGameState({ mode: 'local', seed: 99 });
+test('All 54 cards return valid target specs cleanly without runtime errors', () => {
+  const state = makeBloodDecreeState(99);
   state.players.white.graveyard = ['pawn', 'knight', 'bishop', 'rook', 'queen'];
   for (const card of CARD_CATALOG) {
     const targets = getValidCardTargets(state, 'white', card);
@@ -216,16 +239,15 @@ test('All 52 cards return valid target specs cleanly without runtime errors', ()
 test('All 7 Vigil cards arm cleanly and awaken reliably on caster next turn', () => {
   const advanceFullRound = (s: ReturnType<typeof createInitialGameState>) => {
     let next = dispatchGameAction(s, { type: 'PASS_TURN' });
-    // Black makes a legal move (h7 -> h6 or g7 -> g6)
     const bFrom = next.board[1][7] ? { row: 1, col: 7 } : { row: 1, col: 6 };
     const bTo = { row: bFrom.row + 1, col: bFrom.col };
     next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: bFrom, to: bTo });
     return dispatchGameAction(next, { type: 'PASS_TURN' });
   };
 
-  // 1. vigil_consecrated_blade (ally knight/bishop/rook gets Aegis + consecratedTurns)
+  // 1. vigil_consecrated_blade
   {
-    let state = createInitialGameState({ mode: 'local', seed: 101 });
+    let state = makeBloodDecreeState(101);
     state.players.white.mana = 10;
     state.players.white.hand = ['vigil_consecrated_blade'];
     state = dispatchGameAction(state, { type: 'MOVE_PIECE', from: { row: 7, col: 1 }, to: { row: 5, col: 2 } });
@@ -239,23 +261,23 @@ test('All 7 Vigil cards arm cleanly and awaken reliably on caster next turn', ()
 
   // 2. vigil_hourglass_offering (controls center rank 4-5 -> +3 Mana & +1 extra card)
   {
-    let state = createInitialGameState({ mode: 'local', seed: 102 });
+    let state = makeBloodDecreeState(102);
+    state.roundNumber = 5; // Next round is 6 (Reserve = 3)
     state.players.white.mana = 5;
     state.players.white.hand = ['vigil_hourglass_offering'];
-    // Move pawn e2 -> e4 (row 4 = rank 4!)
     state = dispatchGameAction(state, { type: 'MOVE_PIECE', from: { row: 6, col: 4 }, to: { row: 4, col: 4 } });
     state = dispatchGameAction(state, { type: 'PLAY_CARD', payload: { cardIndex: 0 } });
     const manaAfterCast = state.players.white.mana; // 3
     state = advanceFullRound(state);
-    // Expected mana: manaAfterCast + 1 passive + 3 vigil bonus = 7; hand: 0 + 1 start draw + 1 vigil draw = 2
-    assert.equal(state.players.white.mana, manaAfterCast + GAME_BALANCE.passiveManaPerTurn + 3);
+    // Round 6 reserve = 3, vigil bonus = +3 -> 3 + 3 + 3 = 9; hand: 0 + 1 draw + 1 vigil = 2
+    assert.equal(state.players.white.mana, Math.min(10, manaAfterCast + getManaReserveForRound(6) + 3));
     assert.equal(state.players.white.hand.length, 2);
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'vigil_hourglass_offering'));
   }
 
   // 3. hierophant_candle_sanctuary (3x3 ally Aegis + heal +3 HP)
   {
-    let state = createInitialGameState({ mode: 'local', seed: 103 });
+    let state = makeBloodDecreeState(103);
     state.players.white.mana = 10;
     state.players.white.hp = 20;
     state.players.white.hand = ['hierophant_candle_sanctuary'];
@@ -268,25 +290,28 @@ test('All 7 Vigil cards arm cleanly and awaken reliably on caster next turn', ()
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'hierophant_candle_sanctuary'));
   }
 
-  // 4. reliquary_sentinels (summons 2 Pawns with Aegis even when immediate neighbors are occupied!)
+  // 4. reliquary_sentinels (summons 2 Pawns with Aegis on TWO chosen empty squares anywhere on board!)
   {
-    let state = createInitialGameState({ mode: 'local', seed: 104 });
+    let state = makeBloodDecreeState(104);
     state.players.white.mana = 10;
     state.players.white.hand = ['reliquary_sentinels'];
-    // Move e2 -> e4 so e2 (6,4) is empty while d2 (6,3) and f2 (6,5) are OCCUPIED!
     state = dispatchGameAction(state, { type: 'MOVE_PIECE', from: { row: 6, col: 4 }, to: { row: 4, col: 4 } });
-    state = dispatchGameAction(state, { type: 'PLAY_CARD', payload: { cardIndex: 0, targetPos: { row: 6, col: 4 } } });
+    state = dispatchGameAction(state, {
+      type: 'PLAY_CARD',
+      payload: { cardIndex: 0, targetPos: { row: 6, col: 4 }, secondTargetPos: { row: 3, col: 0 } },
+    });
     const pawnsBefore = state.board.flat().filter((p) => p && p.color === 'white' && p.type === 'pawn').length;
     state = advanceFullRound(state);
     const pawnsAfter = state.board.flat().filter((p) => p && p.color === 'white' && p.type === 'pawn').length;
     assert.equal(pawnsAfter, pawnsBefore + 2, 'Reliquary Sentinels must reliably summon 2 Pawns');
     assert.equal(state.board[6][4]?.type, 'pawn');
+    assert.equal(state.board[3][0]?.type, 'pawn');
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'reliquary_sentinels'));
   }
 
-  // 5. judgement_royal_revive (resurrects Rook/Bishop/Knight and heals +2 HP)
+  // 5. judgement_royal_revive (resurrects Rook/Bishop/Knight anywhere & heals +2 HP)
   {
-    let state = createInitialGameState({ mode: 'local', seed: 105 });
+    let state = makeBloodDecreeState(105);
     state.players.white.mana = 10;
     state.players.white.hp = 20;
     state.players.white.graveyard = ['rook'];
@@ -294,29 +319,29 @@ test('All 7 Vigil cards arm cleanly and awaken reliably on caster next turn', ()
     state = dispatchGameAction(state, { type: 'MOVE_PIECE', from: { row: 6, col: 4 }, to: { row: 4, col: 4 } });
     state = dispatchGameAction(state, {
       type: 'PLAY_CARD',
-      payload: { cardIndex: 0, targetPos: { row: 6, col: 4 }, revivePieceType: 'rook' },
+      payload: { cardIndex: 0, targetPos: { row: 3, col: 2 }, revivePieceType: 'rook' },
     });
     state = advanceFullRound(state);
-    assert.equal(state.board[6][4]?.type, 'rook');
+    assert.equal(state.board[3][2]?.type, 'rook');
     assert.equal(state.players.white.hp, 22);
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'judgement_royal_revive'));
   }
 
-  // 6. pale_queen_supplication (resurrects Queen on rank 1 with Aegis & fallback if blocked)
+  // 6. pale_queen_supplication (resurrects Queen on ANY chosen empty square with Aegis)
   {
-    let state = createInitialGameState({ mode: 'local', seed: 106 });
+    let state = makeBloodDecreeState(106);
     state.players.white.mana = 10;
     state.players.white.graveyard = ['queen'];
-    state.board[7][3] = null; // Queen slot empty
+    state.board[7][3] = null;
     state.players.white.hand = ['pale_queen_supplication'];
     state = dispatchGameAction(state, { type: 'MOVE_PIECE', from: { row: 6, col: 4 }, to: { row: 4, col: 4 } });
     state = dispatchGameAction(state, {
       type: 'PLAY_CARD',
-      payload: { cardIndex: 0, targetPos: { row: 7, col: 3 }, revivePieceType: 'queen' },
+      payload: { cardIndex: 0, targetPos: { row: 4, col: 0 }, revivePieceType: 'queen' },
     });
     state = advanceFullRound(state);
-    assert.equal(state.board[7][3]?.type, 'queen');
-    assert.equal(state.board[7][3]?.shieldCharges, 1);
+    assert.equal(state.board[4][0]?.type, 'queen');
+    assert.equal(state.board[4][0]?.shieldCharges, 1);
     assert.ok(state.history.some((e) => e.type === 'vigil_trigger' && e.cardId === 'pale_queen_supplication'));
   }
 });

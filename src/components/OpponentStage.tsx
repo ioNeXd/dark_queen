@@ -7,9 +7,11 @@
  */
 
 import React from 'react';
+import { getCardArtPlate } from '../data/cardArtwork';
+import { getCardById } from '../data/cards';
 import { getCharacterById } from '../data/scenes';
 import { formatTemplate, getDict, pickText } from '../i18n';
-import type { Locale, PlayerState } from '../game/types';
+import type { CardDefinition, Locale, PlayerState } from '../game/types';
 
 export type OpponentMood = 'idle' | 'casting' | 'hurt' | 'check';
 
@@ -20,6 +22,7 @@ interface OpponentStageProps {
   mood: OpponentMood;
   burnFlash: boolean;
   isBot: boolean;
+  onHoverCard?: (card: CardDefinition | null, contextNote?: string) => void;
 }
 
 export const OpponentStage: React.FC<OpponentStageProps> = ({
@@ -29,11 +32,13 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
   mood,
   burnFlash,
   isBot,
+  onHoverCard,
 }) => {
   const t = getDict(locale);
   const character = getCharacterById(opponent.characterId);
   const hpPct = Math.max(0, Math.min(100, (opponent.hp / opponent.maxHp) * 100));
   const handCount = opponent.hand.length;
+  const revealedSet = new Set(opponent.revealedHandIndices ?? []);
 
   const animClass =
     mood === 'casting'
@@ -41,6 +46,9 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
       : mood === 'hurt'
         ? 'animate-hurt'
         : 'animate-breathe';
+
+  const revealedNote =
+    locale === 'pt-BR' ? '👁 Carta Revelada (Olho da Clarividente)' : '👁 Revealed Card (Clairvoyant Eye)';
 
   return (
     <section
@@ -90,15 +98,19 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
           </div>
         </div>
 
-        {/* Compact face-down card counter */}
+        {/* Compact face-down / revealed card counter */}
         <div className="flex items-center gap-1.5 shrink-0">
           <div className="flex -space-x-2" aria-hidden="true">
             {Array.from({ length: Math.min(handCount, 4) }).map((_, idx) => (
               <div
                 key={idx}
-                className="w-4 h-6 rounded-[2px] border border-[#D4AF37]/65 bg-gradient-to-b from-[#1C1924] to-[#0E0D14] flex items-center justify-center text-[8px] text-[#E8C96B]"
+                className={`w-4 h-6 rounded-[2px] border flex items-center justify-center text-[8px] ${
+                  revealedSet.has(idx)
+                    ? 'border-[#93C5FD] bg-[#162030] text-[#BAE6FD]'
+                    : 'border-[#D4AF37]/65 bg-gradient-to-b from-[#1C1924] to-[#0E0D14] text-[#E8C96B]'
+                }`}
               >
-                ✦
+                {revealedSet.has(idx) ? '👁' : '✦'}
               </div>
             ))}
           </div>
@@ -134,6 +146,11 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
           <div className="flex items-center justify-between text-[11px] mt-0.5">
             <span className="text-[#F6DE8D] font-display font-bold tracking-wider uppercase flex items-center gap-1">
               <span aria-hidden="true">◆</span> {t.hud.mana}
+              {opponent.manaReserve > 0 && (
+                <span className="text-[9.5px] font-mono text-[#B8B2A6] normal-case">
+                  (+{opponent.manaReserve}/t)
+                </span>
+              )}
             </span>
             <span className="font-mono font-bold text-[#F6DE8D] tabular-nums">
               {opponent.mana} / {opponent.maxMana}
@@ -218,22 +235,66 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
           </div>
         </div>
 
-        {/* Right: Sculpted Fanned Face-Down Tarot Deck */}
-        <div className="relative flex flex-col items-end w-[216px]">
-          <div className="text-[10.5px] text-[#B8B2A6] mb-1 font-medium">
-            {formatTemplate(t.hud.opponentCards, { count: handCount })}
+        {/* Right: Sculpted Fanned Tarot Hand (Face-Down unless revealed by Clairvoyant Eye!) */}
+        <div className="relative flex flex-col items-end w-[230px]">
+          <div className="text-[10.5px] text-[#B8B2A6] mb-1 font-medium flex items-center gap-1.5">
+            <span>{formatTemplate(t.hud.opponentCards, { count: handCount })}</span>
+            {revealedSet.size > 0 && (
+              <span className="text-[10px] text-[#93C5FD] font-semibold">
+                👁 {revealedSet.size}
+              </span>
+            )}
           </div>
-          <div className="relative flex items-center justify-end h-[46px] pr-1">
+          <div className="relative flex items-center justify-end h-[52px] pr-1">
             {handCount === 0 ? (
               <span className="text-xs text-[#6B6672] italic">0 / 8</span>
             ) : (
-              Array.from({ length: handCount }).map((_, idx) => {
+              opponent.hand.map((cardId, idx) => {
                 const mid = (handCount - 1) / 2;
-                const angle = (idx - mid) * 5.5;
-                const lift = Math.abs(idx - mid) * 1.5;
+                const angle = (idx - mid) * 5;
+                const lift = Math.abs(idx - mid) * 1.4;
+                const isRevealed = revealedSet.has(idx);
+                const revealedCard = isRevealed ? getCardById(cardId) : null;
+                const plate = revealedCard ? getCardArtPlate(revealedCard) : null;
+
+                if (isRevealed && revealedCard && plate) {
+                  return (
+                    <button
+                      key={`rev-${idx}-${cardId}`}
+                      type="button"
+                      data-testid="revealed-opponent-card"
+                      onMouseEnter={() => onHoverCard?.(revealedCard, revealedNote)}
+                      onMouseLeave={() => onHoverCard?.(null)}
+                      onFocus={() => onHoverCard?.(revealedCard, revealedNote)}
+                      onBlur={() => onHoverCard?.(null)}
+                      aria-label={`${revealedNote}: ${pickText(revealedCard.name, locale)}`}
+                      className="relative w-[42px] h-[58px] -ml-2 first:ml-0 rounded-[3px] border-2 border-[#7CC6FE] bg-[#0B0A0F] shadow-[0_6px_16px_rgba(0,0,0,0.85),0_0_14px_rgba(96,181,245,0.55)] overflow-hidden hover:scale-125 hover:z-40 transition-transform cursor-help"
+                      style={{ transform: `translateY(${lift - 2}px) rotate(${angle}deg)` }}
+                    >
+                      <img
+                        src={plate.imageUrl}
+                        alt={pickText(revealedCard.name, locale)}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                        style={{
+                          objectPosition: plate.objectPosition,
+                          transform: `scale(${plate.scale})`,
+                          filter: plate.filter,
+                        }}
+                      />
+                      <span className="absolute top-0.5 left-0.5 px-1 bg-[#09090D]/90 border border-[#E8C96B]/80 rounded-[2px] font-mono text-[8.5px] font-bold text-[#F6DE8D] leading-tight">
+                        {revealedCard.cost}
+                      </span>
+                      <span className="absolute bottom-0.5 right-0.5 text-[9px] drop-shadow">
+                        👁
+                      </span>
+                    </button>
+                  );
+                }
+
                 return (
                   <div
-                    key={idx}
+                    key={`hidden-${idx}`}
                     className="w-[36px] h-[52px] -ml-3.5 first:ml-0 rounded-[3px] border border-[#D4AF37]/75 bg-gradient-to-b from-[#1C1924] via-[#13111A] to-[#0B0A0F] shadow-[0_6px_14px_rgba(0,0,0,0.8)] flex items-center justify-center relative"
                     style={{ transform: `translateY(${lift}px) rotate(${angle}deg)` }}
                     aria-hidden="true"

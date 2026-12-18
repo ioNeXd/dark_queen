@@ -10,6 +10,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { GAME_BALANCE } from '../config/balance';
 import { CARD_CATALOG, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
 import { SCENE_REGISTRY } from '../data/scenes';
+import { validateDeckCardIds } from '../game/deckValidation';
 import { formatTemplate, getDict, pickText } from '../i18n';
 import type {
   CardDefinition,
@@ -23,6 +24,7 @@ import { TarotCardView } from './TarotCardView';
 interface CatalogModalProps {
   locale: Locale;
   customDecks: CustomDeck[];
+  initialTab?: 'catalog' | 'builder';
   onSaveCustomDeck: (deck: CustomDeck) => void;
   onDeleteCustomDeck: (deckId: string) => void;
   onClose: () => void;
@@ -31,17 +33,18 @@ interface CatalogModalProps {
 export const CatalogModal: React.FC<CatalogModalProps> = ({
   locale,
   customDecks,
+  initialTab = 'catalog',
   onSaveCustomDeck,
   onDeleteCustomDeck,
   onClose,
 }) => {
   const t = getDict(locale);
-  const [tab, setTab] = useState<'catalog' | 'builder'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'builder'>(initialTab);
   const [search, setSearch] = useState('');
   const [familyFilter, setFamilyFilter] = useState<'all' | CardFamily>('all');
   const [timingFilter, setTimingFilter] = useState<'all' | CardTiming>('all');
   const [supremeOnly, setSupremeOnly] = useState(false);
-  const [inspectedCard, setInspectedCard] = useState<CardDefinition | null>(CARD_CATALOG[4]); // Default highlight: O Soberano Profano ★
+  const [inspectedCard, setInspectedCard] = useState<CardDefinition | null>(CARD_CATALOG[4]);
 
   // Deckbuilder state
   const [editingDeckId, setEditingDeckId] = useState<string>('');
@@ -74,6 +77,9 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
     return map;
   }, [deckCardIds]);
 
+  const deckValidation = useMemo(() => validateDeckCardIds(deckCardIds), [deckCardIds]);
+  const isDeckValid = deckValidation.valid;
+
   const addCardToDeck = (card: CardDefinition) => {
     const current = cardCounts.get(card.id) ?? 0;
     const limit = card.isSupreme
@@ -93,12 +99,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
   };
 
   const handleSaveDeck = () => {
-    if (
-      deckCardIds.length < GAME_BALANCE.minCustomDeckSize ||
-      deckCardIds.length > GAME_BALANCE.maxCustomDeckSize
-    ) {
-      return;
-    }
+    if (!deckValidation.valid) return;
     const id = editingDeckId || `custom-${Date.now()}`;
     onSaveCustomDeck({
       id,
@@ -109,10 +110,6 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
     setSaveNotice(locale === 'pt-BR' ? 'Baralho salvo!' : 'Deck saved!');
     window.setTimeout(() => setSaveNotice(null), 2200);
   };
-
-  const isDeckValid =
-    deckCardIds.length >= GAME_BALANCE.minCustomDeckSize &&
-    deckCardIds.length <= GAME_BALANCE.maxCustomDeckSize;
 
   return (
     <div
@@ -138,7 +135,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                     : 'bg-[#15141C] text-[#C8C2B6] hover:text-[#F4EFE6]'
                 }`}
               >
-                {t.catalog.allCards} (52)
+                {t.catalog.allCards} ({CARD_CATALOG.length})
               </button>
               <button
                 type="button"
@@ -214,7 +211,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
           </button>
 
           <span className="ml-auto font-mono text-xs text-[#B8B2A6] tabular-nums">
-            {filteredCards.length} / 52
+            {filteredCards.length} / {CARD_CATALOG.length}
           </span>
         </div>
 

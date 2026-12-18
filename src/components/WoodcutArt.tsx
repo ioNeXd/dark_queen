@@ -386,6 +386,25 @@ export const CardMotifIllustration: React.FC<{ motif: CardArtworkMotif; classNam
             <circle cx="33" cy="22" r="2.2" fill={crimson} />
           </g>
         );
+      case 'ash_pact':
+        return (
+          <g>
+            <rect x="20" y="18" width="28" height="40" rx="2" fill="#14131A" stroke={crimson} strokeWidth="2" transform="rotate(-10 34 38)" />
+            <rect x="32" y="20" width="28" height="40" rx="2" fill="#181620" stroke={gold} strokeWidth="2" transform="rotate(8 46 40)" />
+            <path d="M36 52 C36 40 44 34 40 22 C49 32 50 44 44 54 Z" fill={crimson} stroke={gold} strokeWidth="1.2" />
+            <circle cx="41" cy="44" r="3" fill={bone} />
+          </g>
+        );
+      case 'clairvoyant_eye':
+        return (
+          <g>
+            <circle cx="40" cy="40" r="28" stroke="#9DB5D8" strokeWidth="1.2" strokeDasharray="3 3" opacity="0.7" />
+            <path d="M14 40 C24 22 56 22 66 40 C56 58 24 58 14 40 Z" fill="#12141E" stroke={bone} strokeWidth="2.2" />
+            <circle cx="40" cy="40" r="11" fill="#2A4469" stroke={gold} strokeWidth="1.8" />
+            <circle cx="40" cy="40" r="5" fill="#09090D" />
+            <circle cx="43" cy="37" r="2" fill={bone} />
+          </g>
+        );
       default:
         // Tarot Eye / Candle / Wheel / Hermit Lantern / Folio
         return (
@@ -405,3 +424,19 @@ export const CardMotifIllustration: React.FC<{ motif: CardArtworkMotif; classNam
     </svg>
   );
 };
+
+export const DeckStackIcon: React.FC<{ className?: string }> = ({ className = 'w-12 h-14' }) => (
+  <svg viewBox="0 0 64 76" fill="none" className={className} aria-hidden="true">
+    {/* Bottom deck card */}
+    <rect x="6" y="12" width="42" height="58" rx="4" fill="#121118" stroke="#6E5D36" strokeWidth="1.6" />
+    {/* Middle deck card */}
+    <rect x="11" y="8" width="42" height="58" rx="4" fill="#191722" stroke="#9B8140" strokeWidth="1.6" />
+    {/* Top Tarot card back */}
+    <rect x="16" y="4" width="42" height="58" rx="4" fill="#1E1A26" stroke="#D4AF37" strokeWidth="2" />
+    <rect x="20" y="8" width="34" height="50" rx="2" fill="none" stroke="#D4AF37" strokeWidth="0.9" opacity="0.65" />
+    <polygon points="37,18 46,33 37,48 28,33" fill="#2A1219" stroke="#D4AF37" strokeWidth="1.2" />
+    <circle cx="37" cy="33" r="4" fill="#D4AF37" />
+    <circle cx="37" cy="33" r="1.8" fill="#121118" />
+  </svg>
+);
+

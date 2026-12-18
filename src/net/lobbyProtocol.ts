@@ -12,8 +12,9 @@
  *   locked out and both players draw from all 52 cards randomly.
  */
 
-import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
+import { ALL_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
 import { GAME_BALANCE } from '../config/balance';
+import { validateDeckCardIds } from '../game/deckValidation';
 import type { DeckPlayMode } from '../game/types';
 
 export interface P2PLobbySnapshot {
@@ -195,7 +196,7 @@ export function applyGuestHello(
 
   return {
     lobby: nextLobby,
-    guestDeckIds: isDecksMode ? defaultDeck.cardIds : [...ALL_52_CARD_IDS],
+    guestDeckIds: isDecksMode ? defaultDeck.cardIds : [...ALL_CARD_IDS],
     isDuplicate: false,
   };
 }
@@ -210,7 +211,8 @@ export function applyGuestDeckChange(
   if (hostConfig.deckPlayMode !== 'decks' || !current.guestConnected) {
     return { lobby: current, guestDeckIds: currentGuestDeckIds, accepted: false };
   }
-  if (!Array.isArray(change.deckIds) || change.deckIds.length < GAME_BALANCE.minCustomDeckSize) {
+  const validation = validateDeckCardIds(change.deckIds);
+  if (!validation.valid) {
     return { lobby: current, guestDeckIds: currentGuestDeckIds, accepted: false };
   }
 
@@ -222,6 +224,33 @@ export function applyGuestDeckChange(
       guestReady: false, // Un-ready guest so both confirm the updated deck
     },
     guestDeckIds: [...change.deckIds],
+    accepted: true,
+  };
+}
+
+export function applyHostDeckChange(
+  current: P2PLobbySnapshot,
+  hostConfig: HostRoomConfig,
+  change: GuestDeckChangePayload,
+): { lobby: P2PLobbySnapshot; hostConfig: HostRoomConfig; accepted: boolean } {
+  if (hostConfig.deckPlayMode !== 'decks') {
+    return { lobby: current, hostConfig, accepted: false };
+  }
+  const validation = validateDeckCardIds(change.deckIds);
+  if (!validation.valid) {
+    return { lobby: current, hostConfig, accepted: false };
+  }
+  return {
+    lobby: {
+      ...current,
+      hostDeckName: change.deckName,
+      hostReady: false,
+    },
+    hostConfig: {
+      ...hostConfig,
+      hostDeckName: change.deckName,
+      hostDeckIds: [...change.deckIds],
+    },
     accepted: true,
   };
 }
@@ -263,14 +292,12 @@ export function buildMatchInitPayload(
   seed: number,
 ): P2PMatchInitPayload {
   const defaultDeck = getDefaultGuestDeck();
-  const validHostDeck =
-    hostConfig.hostDeckIds.length >= GAME_BALANCE.minCustomDeckSize
-      ? [...hostConfig.hostDeckIds]
-      : [...defaultDeck.cardIds];
-  const validGuestDeck =
-    guestDeckIds.length >= GAME_BALANCE.minCustomDeckSize
-      ? [...guestDeckIds]
-      : [...defaultDeck.cardIds];
+  const validHostDeck = validateDeckCardIds(hostConfig.hostDeckIds).valid
+    ? [...hostConfig.hostDeckIds]
+    : [...defaultDeck.cardIds];
+  const validGuestDeck = validateDeckCardIds(guestDeckIds).valid
+    ? [...guestDeckIds]
+    : [...defaultDeck.cardIds];
 
   return {
     seed,
@@ -280,8 +307,50 @@ export function buildMatchInitPayload(
     whiteCharacterId: lobby.hostCharacterId,
     blackCharacterId: lobby.guestCharacterId,
     whiteDeckIds:
-      hostConfig.deckPlayMode === 'random_all' ? [...ALL_52_CARD_IDS] : validHostDeck,
+      hostConfig.deckPlayMode === 'random_all' ? [...ALL_CARD_IDS] : validHostDeck,
     blackDeckIds:
-      hostConfig.deckPlayMode === 'random_all' ? [...ALL_52_CARD_IDS] : validGuestDeck,
+      hostConfig.deckPlayMode === 'random_all' ? [...ALL_CARD_IDS] : validGuestDeck,
   };
+}
+
+// ============================================================================
+// MUTUAL REMATCH (2/2) STATE MACHINE
+// ============================================================================
+
+export interface RematchVoteState {
+  hostAccepted: boolean;
+  guestAccepted: boolean;
+  declinedBy: 'host' | 'guest' | null;
+}
+
+export function createInitialRematchState(): RematchVoteState {
+  return { hostAccepted: false, guestAccepted: false, declinedBy: null };
+}
+
+export function applyRematchAccept(
+  current: RematchVoteState,
+  actor: 'host' | 'guest',
+): RematchVoteState {
+  return {
+    ...current,
+    hostAccepted: actor === 'host' ? true : current.hostAccepted,
+    guestAccepted: actor === 'guest' ? true : current.guestAccepted,
+    declinedBy: null,
+  };
+}
+
+export function applyRematchDecline(
+  current: RematchVoteState,
+  actor: 'host' | 'guest',
+): RematchVoteState {
+  return {
+    ...current,
+    hostAccepted: false,
+    guestAccepted: false,
+    declinedBy: actor,
+  };
+}
+
+export function isRematchAgreed(state: RematchVoteState): boolean {
+  return state.hostAccepted && state.guestAccepted && state.declinedBy === null;
 }

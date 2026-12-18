@@ -121,8 +121,8 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'Vigília da Coroa', en: 'Vigil of the Crown' },
     subtitle: { 'pt-BR': 'Marcha dos Peões', en: 'Pawn March' },
     description: {
-      'pt-BR': 'Vigília (próximo turno): acende velas sobre seus Peões; no início do seu próximo turno, todos avançam 1 casa livre ou ganham Égide se bloqueados.',
-      en: 'Vigil (next turn): lights candles over your Pawns; at the start of your next turn, all advance 1 open square or gain Aegis if blocked.',
+      'pt-BR': 'Vigília (próximo turno): aplica Vela sobre seus Peões; no início do seu próximo turno, cada Peão avança 1 casa livre ou ganha Égide se bloqueado.',
+      en: 'Vigil (next turn): applies Candle over your Pawns; at the start of your next turn, each Pawn advances 1 open square or gains Aegis if blocked.',
     },
     family: 'movement',
     timing: 'vigil',
@@ -172,13 +172,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     number: 8,
     name: { 'pt-BR': 'Chamado do Escudeiro', en: 'Squire Summons' },
     description: {
-      'pt-BR': 'Pós-movimento: teleporta um Peão ou Cavalo aliado para uma casa vazia adjacente ao seu Rei.',
-      en: 'Post-move: teleports an allied Pawn or Knight to an open square adjacent to your King.',
+      'pt-BR': 'Ritual (pós-movimento): escolha um Peão ou Cavalo aliado e a casa vazia adjacente ao seu Rei para onde ele será teleportado.',
+      en: 'Ritual (post-move): choose an allied Pawn or Knight and the empty square adjacent to your King to teleport it to.',
     },
     family: 'movement',
     timing: 'ritual',
     cost: 3,
-    targetSpec: { scope: 'ally_piece', pieceTypes: ['pawn', 'knight'] },
+    targetSpec: { scope: 'ally_and_king_adjacent', pieceTypes: ['pawn', 'knight'] },
     effects: [{ kind: 'teleport_near_king' }],
     vfxId: 'arcane_swap',
     sfxId: 'wheel_harp',
@@ -253,13 +253,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'A Imperatriz', en: 'The Empress' },
     subtitle: { 'pt-BR': 'Chamado da Cripta', en: 'Crypt Call' },
     description: {
-      'pt-BR': 'Pós-movimento: revive 1 Peão do seu cemitério em qualquer casa vazia até a 3ª fileira, protegido por Égide.',
-      en: 'Post-move: revives 1 Pawn from your graveyard onto any empty square up to your 3rd rank with Aegis.',
+      'pt-BR': 'Ritual (pós-movimento): revive 1 Peão do seu cemitério em qualquer casa vazia do tabuleiro, protegido por Égide.',
+      en: 'Ritual (post-move): revives 1 Pawn from your graveyard onto any empty square on the board with Aegis.',
     },
     family: 'resurrection',
     timing: 'ritual',
     cost: 3,
-    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['pawn'], spawnRanks: [1, 2, 3] },
+    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['pawn'] },
     effects: [{ kind: 'revive_piece', allowedTypes: ['pawn'], withShield: true }],
     vfxId: 'crypt_rise',
     sfxId: 'ossuary_rise',
@@ -272,13 +272,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'O Louco', en: 'The Fool' },
     subtitle: { 'pt-BR': 'Eco do Túmulo', en: 'Echo of the Tomb' },
     description: {
-      'pt-BR': 'Pós-movimento: revive um Cavalo ou Bispo capturado na sua 1ª fileira vazia, despertando em Grilhões por 1 turno.',
-      en: 'Post-move: revives a captured Knight or Bishop onto your empty 1st rank, awakening shackled for 1 turn.',
+      'pt-BR': 'Ritual (pós-movimento): revive um Cavalo ou Bispo capturado em qualquer casa vazia do tabuleiro, despertando sob Dama de Ferro por 1 turno.',
+      en: 'Ritual (post-move): revives a captured Knight or Bishop onto any empty square on the board, awakening under Iron Maiden for 1 turn.',
     },
     family: 'resurrection',
     timing: 'ritual',
     cost: 3,
-    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['knight', 'bishop'], spawnRanks: [1] },
+    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['knight', 'bishop'] },
     effects: [{ kind: 'revive_piece', allowedTypes: ['knight', 'bishop'], shackledTurns: 1 }],
     vfxId: 'crypt_rise',
     sfxId: 'ossuary_rise',
@@ -291,13 +291,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'O Julgamento', en: 'Judgement' },
     subtitle: { 'pt-BR': 'Ressurreição Real', en: 'Royal Resurrection' },
     description: {
-      'pt-BR': 'Vigília Suprema ★: marca uma casa vazia do seu campo; no início do seu próximo turno revive Cavalo, Bispo ou Torre do cemitério e restaura +2 PV.',
-      en: 'Supreme Vigil ★: marks an empty home square; at the start of your next turn revives a Knight, Bishop, or Rook from graveyard and heals +2 HP.',
+      'pt-BR': 'Vigília Suprema ★: marca qualquer casa vazia do tabuleiro; no início do seu próximo turno revive Cavalo, Bispo ou Torre do cemitério ali e restaura +2 PV.',
+      en: 'Supreme Vigil ★: marks any empty square on the board; at the start of your next turn revives a Knight, Bishop, or Rook from graveyard there and heals +2 HP.',
     },
     family: 'resurrection',
     timing: 'vigil',
     cost: 5,
-    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['knight', 'bishop', 'rook'], spawnRanks: [1, 2] },
+    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['knight', 'bishop', 'rook'] },
     effects: [
       {
         kind: 'schedule_vigil',
@@ -317,13 +317,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     number: 15,
     name: { 'pt-BR': 'Legião de Ossos', en: 'Legion of Bones' },
     description: {
-      'pt-BR': 'Pós-movimento: revive até 2 Peões capturados em casas vazias da sua 2ª fileira.',
-      en: 'Post-move: revives up to 2 captured Pawns onto empty squares on your 2nd rank.',
+      'pt-BR': 'Ritual (pós-movimento): revive até 2 Peões capturados escolhendo livremente as casas vazias do tabuleiro.',
+      en: 'Ritual (post-move): revives up to 2 captured Pawns onto any empty squares you choose on the board.',
     },
     family: 'resurrection',
     timing: 'ritual',
     cost: 4,
-    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['pawn'], spawnRanks: [2] },
+    targetSpec: { scope: 'graveyard_and_two_squares', pieceTypes: ['pawn'] },
     effects: [{ kind: 'revive_piece', allowedTypes: ['pawn'], count: 2 }],
     vfxId: 'crypt_rise',
     sfxId: 'ossuary_rise',
@@ -335,13 +335,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     romanNumeral: '★',
     name: { 'pt-BR': 'Súplica da Rainha Pálida', en: 'Supplication of the Pale Queen' },
     description: {
-      'pt-BR': 'Vigília Suprema ★: planta um altar de caveiras na 1ª fileira; no seu próximo turno (se livre) revive sua Dama ou Torre com Égide.',
-      en: 'Supreme Vigil ★: places a skull altar on your 1st rank; at your next turn (if open) revives your Queen or Rook with Aegis.',
+      'pt-BR': 'Vigília Suprema ★: planta um altar de caveiras em qualquer casa vazia; no seu próximo turno revive sua Dama ou Torre ali com Égide.',
+      en: 'Supreme Vigil ★: places a skull altar on any empty square; at your next turn revives your Queen or Rook there with Aegis.',
     },
     family: 'resurrection',
     timing: 'vigil',
     cost: 7,
-    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['queen', 'rook'], spawnRanks: [1] },
+    targetSpec: { scope: 'graveyard_and_square', pieceTypes: ['queen', 'rook'] },
     effects: [
       {
         kind: 'schedule_vigil',
@@ -395,13 +395,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'Golem de Nanquim', en: 'Ink Golem' },
     subtitle: { 'pt-BR': 'Invocação', en: 'Summon' },
     description: {
-      'pt-BR': 'Pós-movimento: cria e coloca 1 novo Peão de gravura em casa vazia até a 3ª fileira, protegido por Égide (não exige cemitério).',
-      en: 'Post-move: summons 1 brand-new engraved Pawn onto an empty square up to your 3rd rank with Aegis (no graveyard needed).',
+      'pt-BR': 'Ritual (pós-movimento): invoca 1 novo Peão em qualquer casa vazia do tabuleiro, protegido por Égide (não exige cemitério).',
+      en: 'Ritual (post-move): summons 1 brand-new Pawn onto any empty square on the board with Aegis (no graveyard needed).',
     },
     family: 'resurrection',
     timing: 'ritual',
     cost: 4,
-    targetSpec: { scope: 'empty_square', spawnRanks: [1, 2, 3] },
+    targetSpec: { scope: 'empty_square' },
     effects: [{ kind: 'summon_piece', pieceType: 'pawn', count: 1, withShield: true }],
     vfxId: 'ink_summon',
     sfxId: 'ossuary_rise',
@@ -413,13 +413,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'Corcel da Cripta', en: 'Crypt Steed' },
     subtitle: { 'pt-BR': 'Invocação', en: 'Summon' },
     description: {
-      'pt-BR': 'Pós-movimento: cria e coloca 1 novo Cavalo em casa vazia da sua 1ª fileira (desperta em Grilhões por 1 turno).',
-      en: 'Post-move: summons 1 brand-new Knight onto an empty square on your 1st rank (awakens shackled for 1 turn).',
+      'pt-BR': 'Ritual (pós-movimento): invoca 1 novo Cavalo em qualquer casa vazia do tabuleiro (desperta sob Dama de Ferro por 1 turno).',
+      en: 'Ritual (post-move): summons 1 brand-new Knight onto any empty square on the board (awakens under Iron Maiden for 1 turn).',
     },
     family: 'resurrection',
     timing: 'ritual',
     cost: 6,
-    targetSpec: { scope: 'empty_square', spawnRanks: [1] },
+    targetSpec: { scope: 'empty_square' },
     effects: [{ kind: 'summon_piece', pieceType: 'knight', count: 1, shackledTurns: 1 }],
     vfxId: 'ink_summon',
     sfxId: 'iron_gallop',
@@ -431,13 +431,13 @@ export const CARD_CATALOG: CardDefinition[] = [
     name: { 'pt-BR': 'Sentinelas do Relicário', en: 'Reliquary Sentinels' },
     subtitle: { 'pt-BR': 'Vigília de Invocação', en: 'Summon Vigil' },
     description: {
-      'pt-BR': 'Vigília (próximo turno): acende círculo de velas na 2ª fileira; no início do seu próximo turno invoca 2 novos Peões ali e na casa vazia vizinha.',
-      en: 'Vigil (next turn): lights a candle circle on your 2nd rank; at the start of your next turn summons 2 new Pawns there and on an adjacent empty square.',
+      'pt-BR': 'Vigília (próximo turno): escolha 2 casas vazias em qualquer lugar do tabuleiro; no início do seu próximo turno invoca 2 novos Peões nessas casas.',
+      en: 'Vigil (next turn): choose 2 empty squares anywhere on the board; at the start of your next turn summons 2 new Pawns on those squares.',
     },
     family: 'resurrection',
     timing: 'vigil',
     cost: 5,
-    targetSpec: { scope: 'empty_square', spawnRanks: [2] },
+    targetSpec: { scope: 'two_empty_squares' },
     effects: [{ kind: 'schedule_vigil', vigilType: 'reliquary_sentinels' }],
     vfxId: 'candle_vigil',
     sfxId: 'ossuary_rise',
@@ -1053,6 +1053,42 @@ export const CARD_CATALOG: CardDefinition[] = [
     isSupreme: true,
     sceneId: 'astrolabe_chamber',
   },
+  {
+    id: 'ash_pact_discard',
+    number: 53,
+    name: { 'pt-BR': 'Pacto das Cinzas', en: 'Pact of Ashes' },
+    subtitle: { 'pt-BR': 'Oferenda da Mão', en: 'Hand Offering' },
+    description: {
+      'pt-BR': 'Súbito: descarte 1 outra carta escolhida da sua mão para escolher entre: restaurar +6 PV, ganhar +4 Mana ou obter +1 Movimento Extra neste turno.',
+      en: 'Sudden: discard 1 other chosen card from your hand to choose between: restore +6 HP, gain +4 Mana, or gain +1 Extra Move this turn.',
+    },
+    family: 'attack',
+    timing: 'instant',
+    cost: 1,
+    targetSpec: { scope: 'hand_card_and_choice' },
+    effects: [{ kind: 'discard_and_choose', healHp: 6, gainMana: 4, extraMove: true }],
+    vfxId: 'blood_chalice',
+    sfxId: 'blood_sacrifice',
+    artwork: 'ash_pact',
+  },
+  {
+    id: 'clairvoyant_eye',
+    number: 54,
+    name: { 'pt-BR': 'Olho da Clarividente', en: 'Clairvoyant Eye' },
+    subtitle: { 'pt-BR': 'Visão Profana', en: 'Profane Sight' },
+    description: {
+      'pt-BR': 'Súbito: revela 1 carta oculta da mão do adversário. Ela permanece virada para cima até que ele a jogue, descarte ou queime.',
+      en: 'Sudden: reveals 1 hidden card in the opponent hand. It stays face-up until they play, discard, or burn it.',
+    },
+    family: 'control',
+    timing: 'instant',
+    cost: 2,
+    targetSpec: { scope: 'none' },
+    effects: [{ kind: 'reveal_opponent_card', count: 1 }],
+    vfxId: 'spectral_step',
+    sfxId: 'star_chime',
+    artwork: 'clairvoyant_eye',
+  },
 ];
 
 export const CARD_MAP: Record<string, CardDefinition> = Object.fromEntries(
@@ -1063,7 +1099,9 @@ export function getCardById(id: string): CardDefinition | undefined {
   return CARD_MAP[id];
 }
 
-export const ALL_52_CARD_IDS: string[] = CARD_CATALOG.map((c) => c.id);
+export const ALL_CARD_IDS: string[] = CARD_CATALOG.map((c) => c.id);
+/** Backward-compatible alias pointing to the full 54-card catalog */
+export const ALL_52_CARD_IDS: string[] = ALL_CARD_IDS;
 
 /** Helper to assemble a 40-card thematic class deck (up to 2 copies of standard, 1 of Supreme ★) */
 function buildClassDeck(doubleIds: string[], singleIds: string[]): string[] {
@@ -1080,13 +1118,13 @@ function buildClassDeck(doubleIds: string[], singleIds: string[]): string[] {
 export const CLASS_DECK_PRESETS: ClassDeckPreset[] = [
   {
     id: 'full_grimoire',
-    name: { 'pt-BR': 'Grimório Completo (52)', en: 'Full Grimoire (52)' },
+    name: { 'pt-BR': 'Grimório Completo (54)', en: 'Full Grimoire (54)' },
     description: {
-      'pt-BR': 'Todas as 52 cartas únicas do baralho em uma única cópia cada.',
-      en: 'All 52 unique cards in the catalog, one copy of each.',
+      'pt-BR': 'Todas as 54 cartas únicas do baralho em uma única cópia cada.',
+      en: 'All 54 unique cards in the catalog, one copy of each.',
     },
     emblem: 'world',
-    cardIds: ALL_52_CARD_IDS,
+    cardIds: ALL_CARD_IDS,
   },
   {
     id: 'occultist',

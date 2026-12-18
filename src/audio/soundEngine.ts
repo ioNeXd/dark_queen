@@ -588,8 +588,11 @@ class DarkQueenSoundEngine {
     const isBoard =
       sfxId === 'piece_move' ||
       sfxId === 'piece_capture' ||
+      sfxId === 'castle_march' ||
       sfxId === 'check_bell' ||
-      sfxId === 'blood_decree_bell';
+      sfxId === 'blood_decree_bell' ||
+      sfxId === 'turn_notify' ||
+      sfxId === 'timer_tick';
     const bus = isBoard ? this.boardGain : this.cardGain;
 
     switch (sfxId) {
@@ -598,10 +601,32 @@ class DarkQueenSoundEngine {
         this.playNoiseBurst(ctx, bus, now, 0.04, 'bandpass', 1800 * variance, 0.18);
         break;
       }
+      case 'castle_march': {
+        this.playKick(ctx, bus, now, 0.38, 175 * variance);
+        this.playKick(ctx, bus, now + 0.1, 0.34, 210 * variance);
+        this.playHarpsichordNote(ctx, bus, 293.66, now + 0.05, 0.25, 0.18);
+        this.playHarpsichordNote(ctx, bus, 440, now + 0.13, 0.32, 0.18);
+        break;
+      }
       case 'piece_capture': {
         this.playKick(ctx, bus, now, 0.5, 160 * variance);
         this.playNoiseBurst(ctx, bus, now, 0.09, 'bandpass', 2600 * variance, 0.3);
         this.playHarpsichordNote(ctx, bus, 146.8 * variance, now + 0.02, 0.24, 0.22);
+        break;
+      }
+      case 'turn_notify': {
+        this.playHarpsichordNote(ctx, bus, 440, now, 0.32, 0.22);
+        this.playHarpsichordNote(ctx, bus, 587.33, now + 0.08, 0.42, 0.24);
+        this.playCathedralBell(ctx, bus, 293.66, now + 0.04, 0.75, 0.18);
+        break;
+      }
+      case 'timer_tick': {
+        this.playHarpsichordNote(ctx, bus, 659.25, now, 0.07, 0.12);
+        break;
+      }
+      case 'blood_sacrifice': {
+        this.playOrganChord(ctx, bus, [146.83, 174.61, 220], now, 0.55, 0.22);
+        this.playKick(ctx, bus, now + 0.04, 0.4, 115);
         break;
       }
       case 'check_bell': {

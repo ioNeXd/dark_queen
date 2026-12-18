@@ -9,7 +9,8 @@
  *   anointed pieces, summon squares) and Omens (3x3 crimson zones).
  */
 
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { inspectPieceAt, type PieceInspectionData } from '../data/effectsRegistry';
 import { coordToAlgebraic, isKingInCheck, posEquals } from '../game/engine';
 import { getDict } from '../i18n';
 import type {
@@ -20,6 +21,7 @@ import type {
   Pos,
   VfxId,
 } from '../game/types';
+import { PieceInspectorTooltip } from './PieceInspectorTooltip';
 import { WoodcutChessPiece } from './WoodcutArt';
 
 export interface ActiveVfxBurst {
@@ -38,10 +40,13 @@ interface ChessBoard45Props {
   firstCardTarget: Pos | null;
   activeVfx: ActiveVfxBurst | null;
   shakeBoard: boolean;
+  freeMoveMode?: boolean;
+  sandboxSelectedSquare?: Pos | null;
   onSquareClick: (pos: Pos) => void;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+const HOVER_INSPECT_DELAY_MS = 500;
 
 export const ChessBoard45: React.FC<ChessBoard45Props> = ({
   state,
@@ -53,10 +58,55 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
   firstCardTarget,
   activeVfx,
   shakeBoard,
+  freeMoveMode = false,
+  sandboxSelectedSquare = null,
   onSquareClick,
 }) => {
   const t = getDict(locale);
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  // Reusable 0.5s Piece Hover Inspector state
+  const hoverTimerRef = useRef<number | null>(null);
+  const [hoveredPiece, setHoveredPiece] = useState<{
+    info: PieceInspectionData;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const clearPieceHover = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoveredPiece(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Dismiss tooltip whenever board state changes (move, capture, effect)
+  useEffect(() => {
+    clearPieceHover();
+  }, [state.board, state.turn, state.roundNumber]);
+
+  const schedulePieceHover = (pos: Pos, e: React.MouseEvent<HTMLButtonElement>) => {
+    clearPieceHover();
+    const piece = state.board[pos.row][pos.col];
+    if (!piece) return;
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+    hoverTimerRef.current = window.setTimeout(() => {
+      const info = inspectPieceAt(state, pos, perspectiveColor, locale);
+      if (info) {
+        setHoveredPiece({ info, x: clientX, y: clientY });
+      }
+    }, HOVER_INSPECT_DELAY_MS);
+  };
 
   const rows = useMemo(
     () => (perspectiveColor === 'white' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0]),
@@ -119,7 +169,11 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
       />
 
       {/* Carved Obsidian & Engraved Brass Altar Frame (Clean Flat 90° Top-Down) */}
-      <div className="relative p-1.5 sm:p-2 rounded-[6px] border-2 border-[#D4AF37]/65 bg-gradient-to-b from-[#17151C] via-[#0F0E13] to-[#0A090D] board-surface-90">
+      <div
+        className={`relative p-1.5 sm:p-2 rounded-[6px] border-2 bg-gradient-to-b from-[#17151C] via-[#0F0E13] to-[#0A090D] board-surface-90 ${
+          freeMoveMode ? 'border-[#A78BFA]/90 shadow-[0_0_24px_rgba(167,139,250,0.35)]' : 'border-[#D4AF37]/65'
+        }`}
+      >
         {/* Inner engraved brass trim line */}
         <div className="pointer-events-none absolute inset-[4px] border border-[#D4AF37]/25 rounded-[3px]" />
 
@@ -133,7 +187,8 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
         <div
           role="grid"
           aria-label="DARK QUEEN Chessboard"
-          className="relative grid grid-cols-8 grid-rows-8 aspect-square w-[min(92vw,calc(100dvh-340px),344px)] h-[min(92vw,calc(100dvh-340px),344px)] sm:w-[min(70vw,calc(100dvh-360px),448px)] sm:h-[min(70vw,calc(100dvh-360px),448px)] lg:w-[min(56vw,calc(100dvh-368px),464px)] lg:h-[min(56vw,calc(100dvh-368px),464px)] border border-[#D4AF37]/50 bg-[#0B0A0F] shadow-[inset_0_0_24px_rgba(0,0,0,0.8)]"
+          onMouseLeave={clearPieceHover}
+          className="relative grid grid-cols-8 grid-rows-8 aspect-square w-[min(92vw,calc(100dvh-348px),340px)] h-[min(92vw,calc(100dvh-348px),340px)] sm:w-[min(68vw,calc(100dvh-368px),442px)] sm:h-[min(68vw,calc(100dvh-368px),442px)] lg:w-[min(54vw,calc(100dvh-372px),456px)] lg:h-[min(54vw,calc(100dvh-372px),456px)] border border-[#D4AF37]/50 bg-[#0B0A0F] shadow-[inset_0_0_24px_rgba(0,0,0,0.8)]"
         >
           {rows.map((r, rVisIdx) =>
             cols.map((c, cVisIdx) => {
@@ -148,14 +203,19 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
               const isLastTo = posEquals(state.lastMove?.to, { row: r, col: c });
 
               const sealed = state.sealedSquares.find((sq) => sq.row === r && sq.col === c);
+              // Ritual Traps: NEVER shown to opponent! (Visible only to owner or in Sandbox)
               const trap = state.ritualTraps.find(
-                (tr) => tr.row === r && tr.col === c && tr.owner === perspectiveColor,
+                (tr) =>
+                  tr.row === r &&
+                  tr.col === c &&
+                  (tr.owner === perspectiveColor || state.mode === 'sandbox'),
               );
 
               // Highlight EVERY square affected by an armed Vigil or Omen!
               const delayedOnSq = state.pendingDelayed.find((d) => {
                 if (d.row !== undefined && d.col !== undefined) {
                   if (d.row === r && d.col === c) return true;
+                  if (d.secondRow === r && d.secondCol === c) return true;
                   const rad =
                     d.effectKey === 'candle_sanctuary'
                       ? 1
@@ -181,7 +241,12 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                 ) {
                   return true;
                 }
-                if (d.effectKey === 'center_offering' && (r === 3 || r === 4) && piece && piece.color === d.owner) {
+                if (
+                  d.effectKey === 'center_offering' &&
+                  (r === 3 || r === 4) &&
+                  piece &&
+                  piece.color === d.owner
+                ) {
                   return true;
                 }
                 return false;
@@ -189,6 +254,7 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
               const isDelayedCenter =
                 delayedOnSq &&
                 ((delayedOnSq.row === r && delayedOnSq.col === c) ||
+                  (delayedOnSq.secondRow === r && delayedOnSq.secondCol === c) ||
                   (piece && delayedOnSq.targetPieceId === piece.id) ||
                   delayedOnSq.effectKey === 'pawn_march' ||
                   delayedOnSq.effectKey === 'center_offering');
@@ -209,9 +275,11 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                 : '';
 
               const moveHint = move
-                ? move.kind.startsWith('enchanted')
-                  ? ` — ${t.hud.enchantedMoveLegend}`
-                  : ` — ${t.hud.classicMoveLegend}`
+                ? move.isCastle
+                  ? ` — ${locale === 'pt-BR' ? 'Roque' : 'Castling'}`
+                  : move.kind.startsWith('enchanted')
+                    ? ` — ${t.hud.enchantedMoveLegend}`
+                    : ` — ${t.hud.classicMoveLegend}`
                 : isCardTarget
                   ? ` — ${t.hud.targetingPrompt}`
                   : '';
@@ -225,7 +293,12 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                   type="button"
                   data-square={algebraic}
                   aria-label={`${algebraic}${pieceLabel ? `: ${pieceLabel}` : ''}${moveHint}`}
-                  onClick={() => onSquareClick({ row: r, col: c })}
+                  onMouseEnter={(e) => schedulePieceHover({ row: r, col: c }, e)}
+                  onMouseLeave={clearPieceHover}
+                  onClick={() => {
+                    clearPieceHover();
+                    onSquareClick({ row: r, col: c });
+                  }}
                   onKeyDown={(e) => handleKeyDown(e, r, c)}
                   className={[
                     'relative w-full h-full min-w-0 min-h-0 p-0 border-0 focus:outline-none focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-[#E8C96B]',
@@ -237,7 +310,9 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                       : '',
                     isSelected
                       ? 'bg-[#4C3F1E] ring-2 ring-inset ring-[#F6DE8D] z-20'
-                      : '',
+                      : sandboxSelectedSquare && posEquals(sandboxSelectedSquare, { row: r, col: c })
+                        ? 'ring-2 ring-inset ring-[#C4B5FD] bg-[#2B1F42]/75 z-10'
+                        : '',
                     isFirstCardTarget
                       ? 'bg-[#452B19] ring-2 ring-inset ring-[#F6DE8D] z-20'
                       : '',
@@ -246,11 +321,13 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                       : '',
                     isCardTarget
                       ? 'ring-2 ring-inset ring-[#D4AF37] bg-[#302614]/95 cursor-crosshair hover:bg-[#44361A]'
-                      : move
-                        ? 'cursor-pointer hover:brightness-125'
-                        : piece && piece.color === state.turn
-                          ? 'cursor-pointer hover:brightness-115'
-                          : 'cursor-default',
+                      : freeMoveMode
+                        ? 'cursor-grab hover:brightness-125'
+                        : move
+                          ? 'cursor-pointer hover:brightness-125'
+                          : piece && piece.color === state.turn
+                            ? 'cursor-pointer hover:brightness-115'
+                            : 'cursor-default',
                   ].join(' ')}
                 >
                   {/* Fine etched woodcut cross-hatching on dark stone tiles */}
@@ -289,9 +366,10 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                     </div>
                   )}
 
-                  {/* Floor Ritual Trap (Owner-visible sigil) */}
+                  {/* Floor Ritual Trap (Strictly Owner-visible or Sandbox) */}
                   {trap && !sealed && (
                     <div
+                      data-testid="owner-ritual-trap"
                       className="pointer-events-none absolute inset-1 border border-dashed border-[#C23B3B]/85 flex items-end justify-start p-0.5 z-10"
                       aria-hidden="true"
                     >
@@ -347,7 +425,7 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                     </div>
                   )}
 
-                  {/* King in Check Danger Indicator (Warning only — free movement remains active) */}
+                  {/* King in Check Danger Indicator */}
                   {isCheckedKingSquare && (
                     <span
                       className="pointer-events-none absolute top-0.5 right-0.5 z-30 px-1 py-0.2 bg-[#7A1118]/95 border border-[#FF6B6B] text-[#FFE4E6] text-[8px] font-display font-bold uppercase tracking-wider rounded-[2px] animate-pulse shadow-[0_0_8px_rgba(224,82,82,0.9)]"
@@ -357,24 +435,28 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
                     </span>
                   )}
 
-                  {/* Legal Move Indicators: Classic vs Enchanted */}
+                  {/* Legal Move Indicators: Castling vs Classic vs Enchanted */}
                   {move && (
                     <div
                       className="pointer-events-none absolute inset-0 flex items-center justify-center z-30"
                       aria-hidden="true"
                     >
-                      {move.kind === 'classic_move' && (
+                      {move.isCastle ? (
+                        <span
+                          title={locale === 'pt-BR' ? 'Roque' : 'Castling'}
+                          className="flex items-center justify-center w-6 h-6 rounded-[3px] border-2 border-[#FFE594] bg-[#241B0B]/90 text-[#F6DE8D] text-[11px] font-bold shadow-[0_0_14px_rgba(232,201,107,0.9)]"
+                        >
+                          ♖
+                        </span>
+                      ) : move.kind === 'classic_move' ? (
                         <span className="w-3 h-3 sm:w-3.5 sm:h-3.5 rotate-45 bg-[#F4EFE6]/95 border border-[#08080A] shadow-[0_0_10px_rgba(244,239,230,0.75)]" />
-                      )}
-                      {move.kind === 'classic_capture' && (
+                      ) : move.kind === 'classic_capture' ? (
                         <span className="w-[84%] h-[84%] rounded-full border-[3px] border-[#E05252] shadow-[0_0_12px_rgba(194,59,59,0.9)]" />
-                      )}
-                      {move.kind === 'enchanted_move' && (
+                      ) : move.kind === 'enchanted_move' ? (
                         <span className="flex items-center justify-center w-6 h-6 rounded-full border-2 border-dashed border-[#E8C96B] bg-[#1D170B]/85 text-[#F6DE8D] text-xs font-bold shadow-[0_0_14px_rgba(232,201,107,0.95)]">
                           ✦
                         </span>
-                      )}
-                      {move.kind === 'enchanted_capture' && (
+                      ) : (
                         <span className="flex items-center justify-center w-[88%] h-[88%] rounded-full border-[3px] border-[#E8C96B] shadow-[inset_0_0_0_2px_#C23B3B,0_0_16px_rgba(232,201,107,0.95)]">
                           <span className="text-xs text-[#F6DE8D] font-bold drop-shadow">★</span>
                         </span>
@@ -408,6 +490,15 @@ export const ChessBoard45: React.FC<ChessBoard45Props> = ({
           )}
         </div>
       </div>
+
+      {/* Reusable 0.5s Piece Hover Inspector Tooltip */}
+      {hoveredPiece && (
+        <PieceInspectorTooltip
+          inspection={hoveredPiece.info}
+          anchorRect={{ x: hoveredPiece.x, y: hoveredPiece.y }}
+          locale={locale}
+        />
+      )}
     </div>
   );
 };

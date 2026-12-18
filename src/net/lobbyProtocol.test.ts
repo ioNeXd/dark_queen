@@ -1,16 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALL_52_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
+import { ALL_CARD_IDS, CLASS_DECK_PRESETS } from '../data/cards';
 import { createInitialGameState, dispatchGameAction } from '../game/engine';
 import {
   applyGuestDeckChange,
   applyGuestDisconnect,
   applyGuestHello,
+  applyHostDeckChange,
   applyLobbyReadyToggle,
+  applyRematchAccept,
+  applyRematchDecline,
   buildMatchInitPayload,
   createGuestConnectingLobby,
   createHostLobby,
+  createInitialRematchState,
   isLobbyReadyToLaunch,
+  isRematchAgreed,
   normalizeRoomCode,
   type HostRoomConfig,
 } from './lobbyProtocol';
@@ -34,8 +39,8 @@ test('Host random_all room: Guest joins with code only and CANNOT inject deck ru
     deckPlayMode: 'random_all',
     hostName: 'NOCTIS',
     hostCharacterId: 'oracle',
-    hostDeckIds: [...ALL_52_CARD_IDS],
-    hostDeckName: 'Todas as 52 cartas',
+    hostDeckIds: [...ALL_CARD_IDS],
+    hostDeckName: 'Todas as 54 cartas',
   };
 
   let lobby = createHostLobby('DQ-7777', hostCfg, 'widow');
@@ -58,7 +63,7 @@ test('Host random_all room: Guest joins with code only and CANNOT inject deck ru
   assert.equal(lobby.deckPlayMode, 'random_all');
   assert.equal(lobby.guestName, 'SELENE');
   assert.equal(lobby.guestCharacterId, 'scribe', 'Colliding portrait resolves to distinct character');
-  assert.equal(guestDeckIds.length, 52);
+  assert.equal(guestDeckIds.length, 54);
 
   // Even if a stale/rogue guest_deck_change arrives, Host strictly rejects it in random_all mode
   const rogueChange = applyGuestDeckChange(
@@ -93,8 +98,8 @@ test('Host random_all room: Guest joins with code only and CANNOT inject deck ru
   // Build match init payload and verify deterministic identical game state on BOTH peers
   const payload = buildMatchInitPayload(lobby, hostCfg, guestDeckIds, 123456);
   assert.equal(payload.deckPlayMode, 'random_all');
-  assert.equal(payload.whiteDeckIds.length, 52);
-  assert.equal(payload.blackDeckIds.length, 52);
+  assert.equal(payload.whiteDeckIds.length, 54);
+  assert.equal(payload.blackDeckIds.length, 54);
 
   const hostState = createInitialGameState({
     mode: 'p2p',
@@ -201,7 +206,7 @@ test('Guest disconnecting returns Host lobby cleanly to waiting state for next c
     deckPlayMode: 'random_all',
     hostName: 'NOCTIS',
     hostCharacterId: 'oracle',
-    hostDeckIds: [...ALL_52_CARD_IDS],
+    hostDeckIds: [...ALL_CARD_IDS],
     hostDeckName: '',
   };
 
@@ -243,8 +248,8 @@ test('Multi-turn P2P sync: MOVE_PIECE + PASS_TURN stays identical on Host (White
     blackName: 'CHALLENGER',
     whiteCharacterId: 'oracle',
     blackCharacterId: 'widow',
-    whiteDeckIds: [...ALL_52_CARD_IDS],
-    blackDeckIds: [...ALL_52_CARD_IDS],
+    whiteDeckIds: [...ALL_CARD_IDS],
+    blackDeckIds: [...ALL_CARD_IDS],
   });
   let guestState = createInitialGameState({
     mode: 'p2p',
@@ -254,8 +259,8 @@ test('Multi-turn P2P sync: MOVE_PIECE + PASS_TURN stays identical on Host (White
     blackName: 'CHALLENGER',
     whiteCharacterId: 'oracle',
     blackCharacterId: 'widow',
-    whiteDeckIds: [...ALL_52_CARD_IDS],
-    blackDeckIds: [...ALL_52_CARD_IDS],
+    whiteDeckIds: [...ALL_CARD_IDS],
+    blackDeckIds: [...ALL_CARD_IDS],
   });
 
   const actions = [
@@ -296,4 +301,51 @@ test('Multi-turn P2P sync: MOVE_PIECE + PASS_TURN stays identical on Host (White
   assert.deepEqual(hostState.board, guestState.board);
   assert.deepEqual(hostState.players.white.hand, guestState.players.white.hand);
   assert.deepEqual(hostState.players.black.hand, guestState.players.black.hand);
+});
+
+test('Host custom deck switch + invalid deck rejection + Mutual Rematch (2/2) state machine', () => {
+  const preset0 = CLASS_DECK_PRESETS[0];
+  const preset1 = CLASS_DECK_PRESETS[1];
+  const hostCfg: HostRoomConfig = {
+    deckPlayMode: 'decks',
+    hostName: 'ANFITRIAO',
+    hostCharacterId: 'oracle',
+    hostDeckIds: [...preset0.cardIds],
+    hostDeckName: preset0.name['pt-BR'],
+  };
+  let lobby = createHostLobby('DQ-5454', hostCfg, 'widow');
+  lobby = applyLobbyReadyToggle(lobby, 'host', true);
+
+  // Invalid deck (< 30 cards) must be rejected
+  const badHostSwap = applyHostDeckChange(lobby, hostCfg, {
+    deckId: 'too-short',
+    deckName: 'Curto',
+    deckIds: ['sovereign_crown_war', 'ash_pact_discard'],
+  });
+  assert.equal(badHostSwap.accepted, false);
+
+  // Valid custom deck switch succeeds and resets hostReady to false
+  const goodHostSwap = applyHostDeckChange(lobby, hostCfg, {
+    deckId: preset1.id,
+    deckName: preset1.name['pt-BR'],
+    deckIds: [...preset1.cardIds],
+  });
+  assert.equal(goodHostSwap.accepted, true);
+  assert.equal(goodHostSwap.lobby.hostReady, false);
+  assert.equal(goodHostSwap.hostConfig.hostDeckName, preset1.name['pt-BR']);
+
+  // Mutual Rematch (2/2): requires BOTH host and guest to accept; decline resets votes
+  let rematch = createInitialRematchState();
+  assert.equal(isRematchAgreed(rematch), false);
+  rematch = applyRematchAccept(rematch, 'host');
+  assert.equal(isRematchAgreed(rematch), false, '1/2 must NOT launch rematch');
+  rematch = applyRematchDecline(rematch, 'guest');
+  assert.equal(rematch.declinedBy, 'guest');
+  assert.equal(isRematchAgreed(rematch), false);
+
+  // Both accept -> 2/2 agreed!
+  rematch = applyRematchAccept(rematch, 'guest');
+  assert.equal(isRematchAgreed(rematch), false);
+  rematch = applyRematchAccept(rematch, 'host');
+  assert.equal(isRematchAgreed(rematch), true);
 });

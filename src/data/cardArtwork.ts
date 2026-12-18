@@ -90,6 +90,8 @@ const MOTIF_PLATES: Partial<Record<CardDefinition['artwork'], CardArtPlate>> = {
   siphon: { imageUrl: ART_INQUISITOR, scale: 1.24, objectPosition: '50% 38%', filter: 'saturate(1.15)' },
   folio: { imageUrl: ART_SCRIBE, scale: 1.26, objectPosition: '50% 44%', filter: 'sepia(0.18) brightness(1.05)' },
   world: { imageUrl: ART_CONTROL, scale: 1.26, objectPosition: '50% 30%', filter: 'sepia(0.26) brightness(1.08)' },
+  ash_pact: { imageUrl: ART_DEFENSE, scale: 1.32, objectPosition: '46% 52%', filter: 'sepia(0.24) contrast(1.12) saturate(1.15)' },
+  clairvoyant_eye: { imageUrl: ART_ORACLE, scale: 1.26, objectPosition: '50% 22%', filter: 'brightness(1.08) contrast(1.14) hue-rotate(-14deg)' },
 };
 
 const FAMILY_FALLBACKS: Record<CardDefinition['family'], CardArtPlate> = {
