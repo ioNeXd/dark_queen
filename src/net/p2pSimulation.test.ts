@@ -32,6 +32,15 @@ import {
   type P2PMatchInitPayload,
 } from './lobbyProtocol';
 import type { P2PMessage } from './p2p';
+import {
+  buildConnectPacket,
+  buildPublishPacket,
+  buildSubscribePacket,
+  decodeRemainingLength,
+  encodeRemainingLength,
+  extractPublishPayload,
+  parseMqttPackets,
+} from './mqttRelay';
 import { describeP2PFailure, P2PDiagnosticLogger } from './p2pDiagnostics';
 
 /**
@@ -635,4 +644,56 @@ test('Simulation 4: All real-world failure modes produce clear diagnostic logs &
   assert.ok(report.includes('=== DARK QUEEN P2P DIAGNOSTIC LOG ==='));
   assert.ok(report.includes('ICE_FAILED'));
   assert.ok(report.includes('INVALID_CODE'));
+});
+
+test('Simulation 5: MQTT-over-WSS relay codec handles large 52-card payloads and concatenated packets', () => {
+  // Multi-byte Remaining Length edge cases
+  for (const len of [0, 1, 127, 128, 16383, 16384, 65535]) {
+    const encoded = encodeRemainingLength(len);
+    const decoded = decodeRemainingLength(encoded, 0);
+    assert.ok(decoded, `Failed to decode length ${len}`);
+    assert.equal(decoded.value, len);
+    assert.equal(decoded.bytesRead, encoded.length);
+  }
+
+  const topic = 'darkqueen/p2p/v1/DQ-99AA';
+  const bigMatchInit = JSON.stringify({
+    senderId: 'host-1',
+    role: 'host',
+    msgId: 'host-1-1',
+    msg: {
+      type: 'match_init',
+      payload: {
+        seed: 424242,
+        deckPlayMode: 'random_all',
+        whiteName: 'HOST',
+        blackName: 'NOCTIS',
+        whiteCharacterId: 'oracle',
+        blackCharacterId: 'widow',
+        whiteDeckIds: [...ALL_52_CARD_IDS],
+        blackDeckIds: [...ALL_52_CARD_IDS],
+      },
+    },
+  });
+
+  const pktConnect = buildConnectPacket('dq-test-client');
+  const pktSub = buildSubscribePacket(7, topic);
+  const pktPub1 = buildPublishPacket(topic, JSON.stringify({ type: 'hello', guestName: 'NOCTIS' }));
+  const pktPub2 = buildPublishPacket(topic, bigMatchInit);
+
+  // Concatenate two PUBLISH packets in a single WebSocket binary frame
+  const combined = new Uint8Array(pktPub1.length + pktPub2.length);
+  combined.set(pktPub1, 0);
+  combined.set(pktPub2, pktPub1.length);
+
+  const parsed = parseMqttPackets(combined);
+  assert.equal(parsed.length, 2);
+  const out1 = extractPublishPayload(parsed[0]);
+  const out2 = extractPublishPayload(parsed[1]);
+  assert.equal(out1?.topic, topic);
+  assert.equal(JSON.parse(out1!.text).guestName, 'NOCTIS');
+  assert.equal(out2?.topic, topic);
+  assert.equal(JSON.parse(out2!.text).msg.payload.whiteDeckIds.length, ALL_52_CARD_IDS.length);
+  assert.equal(parseMqttPackets(pktConnect)[0]?.type, 1);
+  assert.equal(parseMqttPackets(pktSub)[0]?.type, 8);
 });

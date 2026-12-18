@@ -1,14 +1,19 @@
 /**
- * Static WebRTC P2P Room & Waiting-Room Manager for DARK QUEEN (zero backend required).
- * Uses PeerJS public signaling + multi-provider STUN ICE servers for internet matches (GitHub Pages),
- * plus an automatic same-browser BroadcastChannel bridge when testing two tabs locally.
+ * Static P2P Room & Waiting-Room Manager for DARK QUEEN (zero custom backend required).
+ *
+ * 3-Tier Resilient Transport Architecture:
+ * 1. Same-browser BroadcastChannel bridge (instant <5ms when testing two tabs locally).
+ * 2. Direct WebRTC DataChannel via PeerJS public signaling + multi-provider STUN/TURN.
+ * 3. Automatic Cloud WebSocket Relay (MQTT-over-WSS with multi-broker failover: EMQX -> HiveMQ)
+ *    that activates automatically whenever WebRTC cannot traverse CGNAT, Symmetric NAT,
+ *    strict firewalls, 4G/5G mobile carriers, or Brave Shields WebRTC blocking.
  *
  * Handshake & Conflict Guarantees:
  * - Guest joins ONLY with the room code + player name (Host is the sole rule authority).
  * - Guest retries `hello` automatically until Host replies with authoritative `lobby_state`
- *   (eliminates dropped-first-packet stalls on WebRTC).
- * - Dual-transport collision guard: once either BroadcastChannel (same browser) OR WebRTC
- *   DataConnection is active, the secondary transport never resets or overwrites the room.
+ *   (eliminates dropped-first-packet stalls on WebRTC and Relay).
+ * - Single-transport lock: once Local, WebRTC, or Cloud WSS Relay is active, secondary
+ *   transports never reset, overwrite, or duplicate messages.
  */
 
 import Peer, { type DataConnection } from 'peerjs';
@@ -21,6 +26,7 @@ import {
   type P2PLobbySnapshot,
   type P2PMatchInitPayload,
 } from './lobbyProtocol';
+import { MqttWsRelay } from './mqttRelay';
 import { describeP2PFailure, p2pDiagnostics } from './p2pDiagnostics';
 
 export {
@@ -55,7 +61,13 @@ export type P2PMessage =
   | { type: 'rematch_decline'; by: 'host' | 'guest' }
   | { type: 'rematch_request'; payload: P2PMatchInitPayload };
 
+export type ActiveTransport = 'none' | 'local' | 'webrtc' | 'relay';
+
 const PEER_PREFIX = 'darkqueen-tarot-';
+const RELAY_TOPIC_PREFIX = 'darkqueen/p2p/v1/';
+const WEBRTC_GRACE_BEFORE_RELAY_MS = 4500;
+const JOIN_TIMEOUT_MS = 25000;
+
 const PEER_OPTIONS = {
   debug: 0,
   secure: true,
@@ -91,6 +103,16 @@ const PEER_OPTIONS = {
   },
 };
 
+function isRelayForcedByQuery(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const mode = new URLSearchParams(window.location.search).get('p2p');
+    return mode === 'relay';
+  } catch {
+    return false;
+  }
+}
+
 export function buildInviteUrl(roomCode: string): string {
   if (typeof window === 'undefined') return `?room=${roomCode}`;
   const url = new URL(window.location.href);
@@ -111,16 +133,31 @@ type LocalEnvelope = {
   msg: P2PMessage;
 };
 
+type RelayEnvelope = {
+  senderId: string;
+  role: 'host' | 'guest';
+  msgId: string;
+  msg: P2PMessage;
+};
+
 export class P2PRoomManager {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private localChannel: BroadcastChannel | null = null;
-  private localConnected = false;
+  private relay: MqttWsRelay | null = null;
+  private activeTransport: ActiveTransport = 'none';
+  private relayPeerSenderId: string | null = null;
+  private relayPeerGuestId: string | null = null;
+  private seenRelayMsgIds = new Set<string>();
+  private relayMsgCounter = 0;
+  private hostMarkedWaiting = false;
   private handshakeAcked = false;
   private instanceId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   private joinTimeout: number | null = null;
+  private relayFallbackTimeout: number | null = null;
   private helloRetryInterval: number | null = null;
   private reconnectTimeout: number | null = null;
+  private visibilityListener: (() => void) | null = null;
   private callbacks: P2PCallbacks | null = null;
   private outboundSeq = 0;
   private lastReceivedSeq = -1;
@@ -128,10 +165,18 @@ export class P2PRoomManager {
   public roomCode = '';
   public role: 'host' | 'guest' | null = null;
 
+  public get transport(): ActiveTransport {
+    return this.activeTransport;
+  }
+
   private clearTimers(): void {
     if (this.joinTimeout !== null) {
       window.clearTimeout(this.joinTimeout);
       this.joinTimeout = null;
+    }
+    if (this.relayFallbackTimeout !== null) {
+      window.clearTimeout(this.relayFallbackTimeout);
+      this.relayFallbackTimeout = null;
     }
     if (this.helloRetryInterval !== null) {
       window.clearInterval(this.helloRetryInterval);
@@ -143,6 +188,13 @@ export class P2PRoomManager {
     }
   }
 
+  private removeVisibilityListener(): void {
+    if (this.visibilityListener && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityListener);
+      this.visibilityListener = null;
+    }
+  }
+
   private closeLocalChannel(): void {
     try {
       this.localChannel?.close();
@@ -150,11 +202,52 @@ export class P2PRoomManager {
       /* noop */
     }
     this.localChannel = null;
-    this.localConnected = false;
+    if (this.activeTransport === 'local') {
+      this.activeTransport = 'none';
+    }
+  }
+
+  private closeRelay(): void {
+    try {
+      this.relay?.close();
+    } catch {
+      /* noop */
+    }
+    this.relay = null;
+    this.relayPeerSenderId = null;
+    this.relayPeerGuestId = null;
+    if (this.activeTransport === 'relay') {
+      this.activeTransport = 'none';
+    }
+  }
+
+  private recordRelayMsgId(msgId: string): boolean {
+    if (this.seenRelayMsgIds.has(msgId)) return false;
+    this.seenRelayMsgIds.add(msgId);
+    if (this.seenRelayMsgIds.size > 250) {
+      const first = this.seenRelayMsgIds.values().next().value;
+      if (first !== undefined) {
+        this.seenRelayMsgIds.delete(first);
+      }
+    }
+    return true;
+  }
+
+  private publishOverRelay(msg: P2PMessage): boolean {
+    if (!this.relay || !this.role) return false;
+    this.relayMsgCounter += 1;
+    const envelope: RelayEnvelope = {
+      senderId: this.instanceId,
+      role: this.role,
+      msgId: `${this.instanceId}-${this.relayMsgCounter}`,
+      msg,
+    };
+    return this.relay.publish(JSON.stringify(envelope));
   }
 
   private openLocalChannel(roomCode: string, role: 'host' | 'guest'): void {
     if (typeof BroadcastChannel === 'undefined') return;
+    if (isRelayForcedByQuery()) return;
     this.closeLocalChannel();
     const ch = new BroadcastChannel(`darkqueen-p2p-${roomCode}`);
     this.localChannel = ch;
@@ -162,15 +255,20 @@ export class P2PRoomManager {
       const data = ev.data;
       if (!data || data.senderId === this.instanceId) return;
       if (data.role === role) return;
-      // Ignore BroadcastChannel if a real WebRTC DataConnection is already open
-      if (this.conn?.open) return;
+      // Ignore BroadcastChannel if WebRTC or Cloud Relay is already active
+      if (this.activeTransport === 'webrtc' || this.activeTransport === 'relay') return;
 
-      if (!this.localConnected) {
-        this.localConnected = true;
+      if (this.activeTransport !== 'local') {
+        this.activeTransport = 'local';
         if (this.joinTimeout !== null) {
           window.clearTimeout(this.joinTimeout);
           this.joinTimeout = null;
         }
+        if (this.relayFallbackTimeout !== null) {
+          window.clearTimeout(this.relayFallbackTimeout);
+          this.relayFallbackTimeout = null;
+        }
+        this.closeRelay();
         p2pDiagnostics.log(
           'ok',
           'transport',
@@ -182,10 +280,143 @@ export class P2PRoomManager {
         this.callbacks?.onStatus('connected', this.roomCode);
       }
       if (data.msg.type === 'leave_lobby') {
-        this.localConnected = false;
+        this.activeTransport = 'none';
       }
       this.handleIncomingMessage(data.msg);
     };
+  }
+
+  private openRelayChannel(
+    roomCode: string,
+    role: 'host' | 'guest',
+    onReadyExtra?: (brokerName: string) => void,
+  ): void {
+    if (typeof WebSocket === 'undefined' || this.intentionallyClosed) return;
+    if (this.relay) return;
+
+    const topic = `${RELAY_TOPIC_PREFIX}${roomCode}`;
+    const clientId = `dq-${role}-${roomCode.replace(/[^A-Z0-9]/gi, '')}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const relay = new MqttWsRelay(topic, clientId, {
+      onReady: (brokerName) => {
+        if (this.relay !== relay || this.intentionallyClosed) return;
+        p2pDiagnostics.log(
+          'info',
+          'transport',
+          'RELAY_READY',
+          role === 'host'
+            ? `Canal de contingência Cloud WSS pronto (${brokerName}) — protege contra NAT/CGNAT.`
+            : `Conectado ao relay Cloud WSS (${brokerName}). Enviando handshake ao Anfitrião...`,
+          role === 'host'
+            ? `Cloud WSS fallback channel ready (${brokerName}) — protects against NAT/CGNAT.`
+            : `Connected to Cloud WSS relay (${brokerName}). Sending handshake to Host...`,
+          `room=${roomCode}`,
+        );
+        onReadyExtra?.(brokerName);
+      },
+      onMessage: (payloadText) => {
+        if (this.relay !== relay || this.intentionallyClosed) return;
+        let envelope: RelayEnvelope;
+        try {
+          envelope = JSON.parse(payloadText) as RelayEnvelope;
+        } catch {
+          return;
+        }
+        if (!envelope || !envelope.msg || envelope.senderId === this.instanceId) return;
+        if (envelope.role === role) return;
+        if (envelope.msgId && !this.recordRelayMsgId(envelope.msgId)) return;
+        // Ignore Relay if Local or WebRTC is already active
+        if (this.activeTransport === 'local' || this.activeTransport === 'webrtc') return;
+
+        if (role === 'host') {
+          const isNewGuest =
+            this.relayPeerSenderId !== null && this.relayPeerSenderId !== envelope.senderId;
+          if (isNewGuest) {
+            const sameGuestReconnecting =
+              envelope.msg.type === 'hello' &&
+              this.relayPeerGuestId !== null &&
+              envelope.msg.guestId === this.relayPeerGuestId;
+            if (!sameGuestReconnecting) {
+              p2pDiagnostics.log(
+                'warn',
+                'peer',
+                'SECOND_GUEST_REJECTED',
+                'Segunda conexão de desafiante recusada via Relay — já existe um jogador conectado.',
+                'Second challenger connection rejected via Relay — a player is already connected.',
+              );
+              return;
+            }
+          }
+          if (envelope.msg.type === 'hello') {
+            this.relayPeerSenderId = envelope.senderId;
+            this.relayPeerGuestId = envelope.msg.guestId;
+          }
+        }
+
+        if (this.activeTransport !== 'relay') {
+          this.activeTransport = 'relay';
+          if (this.joinTimeout !== null) {
+            window.clearTimeout(this.joinTimeout);
+            this.joinTimeout = null;
+          }
+          if (this.relayFallbackTimeout !== null) {
+            window.clearTimeout(this.relayFallbackTimeout);
+            this.relayFallbackTimeout = null;
+          }
+          // Close local bridge and any half-open WebRTC attempt to lock single transport
+          this.closeLocalChannel();
+          if (this.conn) {
+            try {
+              this.conn.close();
+            } catch {
+              /* noop */
+            }
+            this.conn = null;
+          }
+          p2pDiagnostics.log(
+            'ok',
+            'transport',
+            'RELAY_SESSION_OPEN',
+            `Conexão estabelecida via Cloud WSS Relay (${relay.activeBrokerName}) na sala ${this.roomCode}!`,
+            `Connection established via Cloud WSS Relay (${relay.activeBrokerName}) on room ${this.roomCode}!`,
+            `role=${role}`,
+          );
+          this.callbacks?.onStatus('connected', this.roomCode);
+        }
+
+        if (envelope.msg.type === 'leave_lobby') {
+          if (role === 'host') {
+            this.relayPeerSenderId = null;
+            this.relayPeerGuestId = null;
+            this.activeTransport = 'none';
+          }
+        }
+        this.handleIncomingMessage(envelope.msg);
+      },
+      onError: (reason, brokerName) => {
+        if (this.relay !== relay || this.intentionallyClosed) return;
+        p2pDiagnostics.log(
+          'warn',
+          'transport',
+          'RELAY_BROKER_WARN',
+          `Broker Cloud WSS (${brokerName}) instável (${reason}) — tentando próximo broker...`,
+          `Cloud WSS broker (${brokerName}) unstable (${reason}) — trying next broker...`,
+        );
+      },
+      onDisconnected: (brokerName) => {
+        if (this.relay !== relay || this.intentionallyClosed) return;
+        p2pDiagnostics.log(
+          'warn',
+          'transport',
+          'RELAY_RECONNECTING',
+          `Relay Cloud WSS (${brokerName}) desconectou — reconectando automaticamente...`,
+          `Cloud WSS relay (${brokerName}) disconnected — reconnecting automatically...`,
+        );
+      },
+    });
+
+    this.relay = relay;
+    relay.connect();
   }
 
   private handleIncomingMessage(msg: P2PMessage): void {
@@ -198,7 +429,7 @@ export class P2PRoomManager {
           'HANDSHAKE_ACK',
           `Handshake confirmado pelo Anfitrião (${msg.type}).`,
           `Handshake confirmed by Host (${msg.type}).`,
-          `room=${this.roomCode}`,
+          `room=${this.roomCode} via=${this.activeTransport}`,
         );
       }
       this.handshakeAcked = true;
@@ -225,26 +456,79 @@ export class P2PRoomManager {
     this.disconnect();
     this.intentionallyClosed = false;
     this.handshakeAcked = false;
+    this.hostMarkedWaiting = false;
+    this.activeTransport = 'none';
     this.callbacks = callbacks;
     this.role = 'host';
     this.roomCode = preferredCode ? normalizeRoomCode(preferredCode) : generateRoomCode();
     this.outboundSeq = 0;
     this.lastReceivedSeq = -1;
 
+    const markHostWaiting = () => {
+      if (this.intentionallyClosed || this.hostMarkedWaiting) return;
+      if (this.activeTransport !== 'none') return;
+      this.hostMarkedWaiting = true;
+      callbacks.onStatus('waiting', this.roomCode);
+    };
+
     callbacks.onStatus('creating', this.roomCode);
     p2pDiagnostics.log(
       'info',
       'peer',
       'HOST_OPENING',
-      `Abrindo sala ${this.roomCode} como Anfitrião (Brancas) no servidor PeerJS...`,
-      `Opening room ${this.roomCode} as Host (White) on PeerJS server...`,
+      `Abrindo sala ${this.roomCode} como Anfitrião (Brancas) na rede P2P + Cloud WSS Relay...`,
+      `Opening room ${this.roomCode} as Host (White) on P2P + Cloud WSS Relay...`,
       `peerId=${PEER_PREFIX}${this.roomCode} attempt=${attempt}`,
     );
+
     this.openLocalChannel(this.roomCode, 'host');
+    // Always open Cloud WSS Relay in standby so Guests behind CGNAT/Symmetric NAT/firewalls connect seamlessly
+    this.openRelayChannel(this.roomCode, 'host', () => {
+      markHostWaiting();
+    });
+
+    if (isRelayForcedByQuery()) {
+      p2pDiagnostics.log(
+        'info',
+        'transport',
+        'RELAY_FORCED_MODE',
+        'Modo Cloud WSS Relay forçado (?p2p=relay) — ignorando WebRTC direto.',
+        'Cloud WSS Relay mode forced (?p2p=relay) — skipping direct WebRTC.',
+      );
+      return this.roomCode;
+    }
 
     const peerId = `${PEER_PREFIX}${this.roomCode}`;
     const peer = new Peer(peerId, PEER_OPTIONS);
     this.peer = peer;
+
+    // Keep Host PeerJS signaling alive when returning from background tab (e.g. after sharing invite on WhatsApp/Discord)
+    if (typeof document !== 'undefined') {
+      this.visibilityListener = () => {
+        if (
+          document.visibilityState === 'visible' &&
+          this.peer === peer &&
+          !this.intentionallyClosed &&
+          !peer.destroyed &&
+          peer.disconnected &&
+          this.activeTransport === 'none'
+        ) {
+          p2pDiagnostics.log(
+            'info',
+            'peer',
+            'SIGNALING_WAKE_RECONNECT',
+            'Aba reativada — reconectando sinalização PeerJS...',
+            'Tab resumed — reconnecting PeerJS signaling...',
+          );
+          try {
+            peer.reconnect();
+          } catch {
+            /* relay remains active */
+          }
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityListener);
+    }
 
     peer.on('open', () => {
       if (this.peer !== peer || this.intentionallyClosed) return;
@@ -256,21 +540,19 @@ export class P2PRoomManager {
         `Room ${this.roomCode} registered on PeerJS network! Waiting for Challenger.`,
         `peerId=${peerId}`,
       );
-      if (!this.conn?.open && !this.localConnected) {
-        callbacks.onStatus('waiting', this.roomCode);
-      }
+      markHostWaiting();
     });
 
     peer.on('connection', (connection) => {
       if (this.peer !== peer || this.intentionallyClosed) return;
-      // If same-browser local bridge already connected this room, do not disrupt it
-      if (this.localConnected) {
+      // If same-browser local bridge or Cloud Relay already connected this room, do not disrupt it
+      if (this.activeTransport === 'local' || this.activeTransport === 'relay') {
         p2pDiagnostics.log(
           'info',
           'transport',
-          'WEBRTC_IGNORED_LOCAL_ACTIVE',
-          'Conexão WebRTC secundária ignorada (ponte local do mesmo navegador já ativa).',
-          'Secondary WebRTC connection ignored (same-browser local bridge already active).',
+          'WEBRTC_IGNORED_OTHER_ACTIVE',
+          `Conexão WebRTC secundária ignorada (transporte ${this.activeTransport} já ativo).`,
+          `Secondary WebRTC connection ignored (${this.activeTransport} transport already active).`,
         );
         try {
           connection.close();
@@ -311,7 +593,6 @@ export class P2PRoomManager {
           'Stale previous connection cleaned up to allow Challenger reconnect.',
           `prevIce=${iceState ?? 'unknown'}`,
         );
-        // Clean up dead/zombie previous connection so the challenger can reconnect
         try {
           this.conn.close();
         } catch {
@@ -332,7 +613,7 @@ export class P2PRoomManager {
 
     peer.on('error', (err) => {
       if (this.peer !== peer || this.intentionallyClosed) return;
-      if (this.localConnected) return;
+      if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
       const errType = (err as { type?: string })?.type;
       if (errType === 'unavailable-id' && attempt < 3) {
         p2pDiagnostics.log(
@@ -347,6 +628,20 @@ export class P2PRoomManager {
         return;
       }
       const code = errType || err?.message || 'Peer error';
+      // If Cloud WSS Relay is active/ready, keep the room open without failing!
+      if (this.relay) {
+        p2pDiagnostics.log(
+          'warn',
+          'peer',
+          'PEERJS_FALLBACK_RELAY',
+          `Sinalização PeerJS falhou (${code}) — mantendo sala aberta via Cloud WSS Relay.`,
+          `PeerJS signaling failed (${code}) — keeping room open via Cloud WSS Relay.`,
+        );
+        if (this.relay.ready) {
+          markHostWaiting();
+        }
+        return;
+      }
       p2pDiagnostics.log(
         'error',
         'peer',
@@ -360,14 +655,14 @@ export class P2PRoomManager {
 
     peer.on('disconnected', () => {
       if (this.peer !== peer || this.intentionallyClosed || peer.destroyed) return;
-      if (this.conn?.open || this.localConnected) return;
+      if (this.activeTransport !== 'none') return;
       if (this.reconnectTimeout !== null) return;
       p2pDiagnostics.log(
         'warn',
         'peer',
         'SIGNALING_DISCONNECTED',
-        'Sinalização PeerJS desconectou — tentando reconectar em 1,5s...',
-        'PeerJS signaling disconnected — attempting reconnect in 1.5s...',
+        'Sinalização PeerJS desconectou — tentando reconectar em 1,5s (Cloud WSS Relay segue ativo)...',
+        'PeerJS signaling disconnected — reconnecting in 1.5s (Cloud WSS Relay remains active)...',
       );
       this.reconnectTimeout = window.setTimeout(() => {
         this.reconnectTimeout = null;
@@ -375,7 +670,9 @@ export class P2PRoomManager {
         try {
           peer.reconnect();
         } catch {
-          callbacks.onStatus('closed');
+          if (!this.relay?.ready) {
+            callbacks.onStatus('closed');
+          }
         }
       }, 1500);
     });
@@ -391,6 +688,7 @@ export class P2PRoomManager {
     this.disconnect();
     this.intentionallyClosed = false;
     this.handshakeAcked = false;
+    this.activeTransport = 'none';
     this.callbacks = callbacks;
     this.role = 'guest';
     this.roomCode = normalizeRoomCode(roomCodeInput);
@@ -421,9 +719,10 @@ export class P2PRoomManager {
     );
 
     let helloAttempts = 0;
+    let relayHelloLogged = false;
     const postHello = () => {
       if (this.intentionallyClosed || this.handshakeAcked) return;
-      if (this.conn?.open) {
+      if (this.conn?.open && (this.activeTransport === 'webrtc' || this.activeTransport === 'none')) {
         helloAttempts += 1;
         if (helloAttempts === 1) {
           p2pDiagnostics.log(
@@ -458,13 +757,49 @@ export class P2PRoomManager {
         this.conn.send({ type: 'hello', ...helloPayload } satisfies P2PMessage);
         return;
       }
-      if (this.localChannel) {
+
+      if (this.relay?.ready && this.activeTransport !== 'local' && this.activeTransport !== 'webrtc') {
+        if (!relayHelloLogged) {
+          relayHelloLogged = true;
+          p2pDiagnostics.log(
+            'info',
+            'handshake',
+            'HELLO_SENT_RELAY',
+            'Enviando handshake (hello) ao Anfitrião via Cloud WSS Relay...',
+            'Sending handshake (hello) to Host via Cloud WSS Relay...',
+          );
+        }
+        this.publishOverRelay({ type: 'hello', ...helloPayload });
+      }
+
+      if (this.localChannel && this.activeTransport !== 'webrtc' && this.activeTransport !== 'relay') {
         this.localChannel.postMessage({
           senderId: this.instanceId,
           role: 'guest',
           msg: { type: 'hello', ...helloPayload },
         } satisfies LocalEnvelope);
       }
+    };
+
+    const activateRelayFallback = (reason: string) => {
+      if (this.intentionallyClosed || this.handshakeAcked) return;
+      if (this.activeTransport === 'local' || this.activeTransport === 'webrtc') return;
+      if (this.relay) return;
+      if (this.relayFallbackTimeout !== null) {
+        window.clearTimeout(this.relayFallbackTimeout);
+        this.relayFallbackTimeout = null;
+      }
+      p2pDiagnostics.log(
+        'info',
+        'transport',
+        'RELAY_FALLBACK_ACTIVATING',
+        `Ativando rota de contingência Cloud WSS Relay (${reason}) para atravessar NAT/firewall...`,
+        `Activating Cloud WSS Relay fallback (${reason}) to traverse NAT/firewall...`,
+        `room=${this.roomCode}`,
+      );
+      this.openRelayChannel(this.roomCode, 'guest', () => {
+        postHello();
+      });
     };
 
     // Same-browser tab bridge (instant when Host & Guest are in two tabs on the same browser)
@@ -485,9 +820,9 @@ export class P2PRoomManager {
       postHello();
     }, 650);
 
-    // Timeout guard if neither WebRTC nor same-browser bridge connects
+    // Timeout guard if none of Local, WebRTC, or Cloud WSS Relay connects
     this.joinTimeout = window.setTimeout(() => {
-      if (!this.handshakeAcked && !this.conn?.open && !this.localConnected && !this.intentionallyClosed) {
+      if (!this.handshakeAcked && this.activeTransport === 'none' && !this.intentionallyClosed) {
         this.clearTimers();
         p2pDiagnostics.log(
           'error',
@@ -499,13 +834,32 @@ export class P2PRoomManager {
         );
         callbacks.onStatus('error', 'CONNECTION_TIMEOUT');
       }
-    }, 25000);
+    }, JOIN_TIMEOUT_MS);
+
+    if (isRelayForcedByQuery()) {
+      activateRelayFallback('forced ?p2p=relay');
+      return;
+    }
+
+    // Automatic Cloud WSS Relay fallback if direct WebRTC doesn't open within 4.5s
+    this.relayFallbackTimeout = window.setTimeout(() => {
+      this.relayFallbackTimeout = null;
+      activateRelayFallback('WebRTC > 4.5s');
+    }, WEBRTC_GRACE_BEFORE_RELAY_MS);
 
     const peer = new Peer(PEER_OPTIONS);
     this.peer = peer;
 
     peer.on('open', (myId) => {
-      if (this.peer !== peer || this.localConnected || this.handshakeAcked || this.intentionallyClosed) return;
+      if (
+        this.peer !== peer ||
+        this.activeTransport === 'local' ||
+        this.activeTransport === 'relay' ||
+        this.handshakeAcked ||
+        this.intentionallyClosed
+      ) {
+        return;
+      }
       const targetId = `${PEER_PREFIX}${this.roomCode}`;
       p2pDiagnostics.log(
         'info',
@@ -516,43 +870,74 @@ export class P2PRoomManager {
         `myId=${myId} target=${targetId}`,
       );
       const connection = peer.connect(targetId, { reliable: true, serialization: 'json' });
-      this.attachConnection(connection, () => {
-        // Real WebRTC succeeded before BroadcastChannel — stop BroadcastChannel to prevent dual-transport collision
-        this.closeLocalChannel();
-        postHello();
-      });
+      this.attachConnection(
+        connection,
+        () => {
+          // Real WebRTC succeeded before BroadcastChannel/Relay — close secondary transports
+          this.closeLocalChannel();
+          this.closeRelay();
+          postHello();
+        },
+        (iceReason) => {
+          activateRelayFallback(iceReason);
+        },
+      );
     });
 
     peer.on('error', (err) => {
-      if (this.peer !== peer || this.localConnected || this.handshakeAcked || this.intentionallyClosed) return;
-      // Allow a brief grace window for same-browser BroadcastChannel before failing on PeerJS signaling error
-      const errType = (err as { type?: string })?.type;
-      window.setTimeout(() => {
-        if (this.peer !== peer || this.localConnected || this.handshakeAcked || this.intentionallyClosed) return;
-        this.clearTimers();
-        const code = errType || err?.message || 'Peer error';
-        p2pDiagnostics.log(
-          'error',
-          'peer',
-          code,
-          describeP2PFailure(code, 'pt-BR'),
-          describeP2PFailure(code, 'en'),
-          err?.message,
-        );
-        callbacks.onStatus('error', code);
-      }, 250);
+      if (
+        this.peer !== peer ||
+        this.activeTransport === 'local' ||
+        this.activeTransport === 'relay' ||
+        this.handshakeAcked ||
+        this.intentionallyClosed
+      ) {
+        return;
+      }
+      const errType = (err as { type?: string })?.type || err?.message || 'Peer error';
+      // Trigger Cloud WSS Relay immediately instead of aborting on PeerJS/NAT errors
+      p2pDiagnostics.log(
+        'warn',
+        'peer',
+        `PEERJS_${errType.toUpperCase()}`,
+        `PeerJS retornou "${errType}" — tentando conectar via Cloud WSS Relay...`,
+        `PeerJS returned "${errType}" — falling back to Cloud WSS Relay...`,
+      );
+      activateRelayFallback(`PeerJS ${errType}`);
     });
   }
 
-  private attachConnection(connection: DataConnection, onOpenExtra?: () => void): void {
+  private attachConnection(
+    connection: DataConnection,
+    onOpenExtra?: () => void,
+    onIceFallback?: (reason: string) => void,
+  ): void {
     this.conn = connection;
 
-    // Monitor underlying WebRTC ICE state & candidate types so NAT/firewall failures are crystal clear
+    // Monitor underlying WebRTC ICE state, signaling state, and candidate errors
     const pc = (connection as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
     if (pc && typeof pc.addEventListener === 'function') {
       const seenCandidateTypes = new Set<string>();
+      const seenIceErrors = new Set<string>();
+
+      pc.addEventListener('signalingstatechange', () => {
+        if (this.conn !== connection || this.intentionallyClosed) return;
+        if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
+        const sig = pc.signalingState;
+        if (sig === 'stable') {
+          p2pDiagnostics.log(
+            'info',
+            'ice',
+            'SDP_NEGOTIATED',
+            'Negociação SDP WebRTC concluída (stable).',
+            'WebRTC SDP negotiation completed (stable).',
+          );
+        }
+      });
+
       pc.addEventListener('icecandidate', (ev) => {
-        if (this.conn !== connection || this.intentionallyClosed || this.localConnected) return;
+        if (this.conn !== connection || this.intentionallyClosed) return;
+        if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
         const candStr = ev.candidate?.candidate ?? '';
         const typeMatch = candStr.match(/\btyp\s+(host|srflx|prflx|relay)\b/);
         if (typeMatch && !seenCandidateTypes.has(typeMatch[1])) {
@@ -574,21 +959,48 @@ export class P2PRoomManager {
         }
       });
 
+      pc.addEventListener('icecandidateerror', (ev) => {
+        if (this.conn !== connection || this.intentionallyClosed) return;
+        if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
+        const iceEv = ev as RTCPeerConnectionIceErrorEvent;
+        const key = `${iceEv.errorCode}-${iceEv.url ?? ''}`;
+        if (seenIceErrors.has(key)) return;
+        seenIceErrors.add(key);
+        if (seenIceErrors.size <= 3) {
+          p2pDiagnostics.log(
+            'warn',
+            'ice',
+            `ICE_ERR_${iceEv.errorCode}`,
+            `Servidor STUN/TURN respondeu erro ${iceEv.errorCode} (${iceEv.url || 'ice'}).`,
+            `STUN/TURN server error ${iceEv.errorCode} (${iceEv.url || 'ice'}).`,
+            iceEv.errorText || undefined,
+          );
+        }
+      });
+
       pc.addEventListener('iceconnectionstatechange', () => {
-        if (this.conn !== connection || this.intentionallyClosed || this.localConnected) return;
+        if (this.conn !== connection || this.intentionallyClosed) return;
+        if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
         const st = pc.iceConnectionState;
         if (st === 'failed') {
-          this.clearTimers();
           p2pDiagnostics.log(
-            'error',
+            'warn',
             'ice',
             'ICE_FAILED',
             describeP2PFailure('ICE_FAILED', 'pt-BR'),
             describeP2PFailure('ICE_FAILED', 'en'),
             `candidates=${Array.from(seenCandidateTypes).join(',') || 'none'}`,
           );
+          if (this.role === 'guest' && onIceFallback && !this.handshakeAcked) {
+            onIceFallback('ICE_FAILED');
+            return;
+          }
+          this.clearTimers();
           if (this.role === 'host') {
-            this.callbacks?.onGuestDisconnected?.();
+            if (this.activeTransport === 'webrtc') {
+              this.activeTransport = 'none';
+              this.callbacks?.onGuestDisconnected?.();
+            }
           } else {
             this.callbacks?.onStatus('error', 'ICE_FAILED');
           }
@@ -615,7 +1027,7 @@ export class P2PRoomManager {
 
     connection.on('open', () => {
       if (this.conn !== connection || this.intentionallyClosed) return;
-      if (this.localConnected) {
+      if (this.activeTransport === 'local' || this.activeTransport === 'relay') {
         try {
           connection.close();
         } catch {
@@ -623,10 +1035,17 @@ export class P2PRoomManager {
         }
         return;
       }
+      this.activeTransport = 'webrtc';
       if (this.joinTimeout !== null) {
         window.clearTimeout(this.joinTimeout);
         this.joinTimeout = null;
       }
+      if (this.relayFallbackTimeout !== null) {
+        window.clearTimeout(this.relayFallbackTimeout);
+        this.relayFallbackTimeout = null;
+      }
+      // Close standby relay once direct WebRTC DataChannel is open
+      this.closeRelay();
       p2pDiagnostics.log(
         'ok',
         'transport',
@@ -641,14 +1060,17 @@ export class P2PRoomManager {
 
     connection.on('data', (raw) => {
       if (this.conn !== connection || this.intentionallyClosed) return;
+      if (this.activeTransport !== 'webrtc') return;
       this.handleIncomingMessage(raw as P2PMessage);
     });
 
     connection.on('close', () => {
+      const wasWebrtcActive = this.activeTransport === 'webrtc';
       if (this.conn === connection) {
         this.conn = null;
       }
-      if (this.intentionallyClosed || this.localConnected) return;
+      if (this.intentionallyClosed || !wasWebrtcActive) return;
+      this.activeTransport = 'none';
       p2pDiagnostics.log(
         'warn',
         'transport',
@@ -661,6 +1083,8 @@ export class P2PRoomManager {
           : 'WebRTC connection to Host was closed.',
       );
       if (this.role === 'host' && this.peer && !this.peer.destroyed) {
+        // Re-open standby Cloud WSS Relay so the next challenger can also use relay if needed
+        this.openRelayChannel(this.roomCode, 'host');
         this.callbacks?.onGuestDisconnected?.();
       } else {
         this.callbacks?.onStatus('closed');
@@ -668,25 +1092,33 @@ export class P2PRoomManager {
     });
 
     connection.on('error', (err) => {
-      if (this.conn !== connection || this.localConnected || this.intentionallyClosed) return;
+      if (this.conn !== connection || this.intentionallyClosed) return;
+      if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
       const msg = err?.message || 'Connection error';
       p2pDiagnostics.log(
-        'error',
+        'warn',
         'transport',
         'DATA_ERROR',
         `Erro no canal de dados WebRTC: ${msg}`,
         `WebRTC DataChannel error: ${msg}`,
       );
+      if (this.role === 'guest' && onIceFallback && !this.handshakeAcked) {
+        onIceFallback(`DATA_ERROR:${msg}`);
+        return;
+      }
       this.callbacks?.onStatus('error', msg);
     });
   }
 
   public send(msg: P2PMessage): boolean {
-    if (this.conn && this.conn.open) {
+    if (this.activeTransport === 'webrtc' && this.conn && this.conn.open) {
       this.conn.send(msg);
       return true;
     }
-    if (this.localConnected && this.localChannel && this.role) {
+    if (this.activeTransport === 'relay' && this.relay && this.role) {
+      return this.publishOverRelay(msg);
+    }
+    if (this.activeTransport === 'local' && this.localChannel && this.role) {
       this.localChannel.postMessage({
         senderId: this.instanceId,
         role: this.role,
@@ -710,7 +1142,12 @@ export class P2PRoomManager {
     const seq = this.outboundSeq;
     const ok = this.send({ type: 'action', seq, action });
     if (ok) {
-      const transport = this.conn?.open ? 'webrtc' : 'broadcast_channel';
+      const transport =
+        this.activeTransport === 'webrtc'
+          ? 'webrtc'
+          : this.activeTransport === 'relay'
+            ? `relay(${this.relay?.activeBrokerName ?? 'wss'})`
+            : 'broadcast_channel';
       p2pDiagnostics.log(
         'info',
         'sync',
@@ -731,11 +1168,15 @@ export class P2PRoomManager {
   public disconnect(): void {
     this.intentionallyClosed = true;
     this.handshakeAcked = false;
+    this.hostMarkedWaiting = false;
     this.clearTimers();
+    this.removeVisibilityListener();
     try {
-      if (this.conn?.open) {
+      if (this.activeTransport === 'webrtc' && this.conn?.open) {
         this.conn.send({ type: 'leave_lobby' } satisfies P2PMessage);
-      } else if (this.localConnected && this.localChannel && this.role) {
+      } else if (this.activeTransport === 'relay' && this.relay?.ready && this.role) {
+        this.publishOverRelay({ type: 'leave_lobby' });
+      } else if (this.activeTransport === 'local' && this.localChannel && this.role) {
         this.localChannel.postMessage({
           senderId: this.instanceId,
           role: this.role,
@@ -756,6 +1197,9 @@ export class P2PRoomManager {
       /* noop */
     }
     this.closeLocalChannel();
+    this.closeRelay();
+    this.seenRelayMsgIds.clear();
+    this.activeTransport = 'none';
     this.conn = null;
     this.peer = null;
     this.role = null;
