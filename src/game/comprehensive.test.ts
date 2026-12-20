@@ -26,6 +26,7 @@ import {
 } from '../data/effectsRegistry';
 import { chooseBotAction } from './ai';
 import { getSortedDeckPreview, validateDeckCardIds } from './deckValidation';
+import { groupHistoryByTurn } from './history';
 import {
   canPlayCard,
   coordToAlgebraic,
@@ -573,6 +574,144 @@ test('Ritual Secrecy vs Omen Visibility + Vela blocked pawn gains Aegis', () => 
   s3 = dispatchGameAction(s3, { type: 'PASS_TURN' });
   assert.equal(s3.board[6][0]?.type, 'pawn', 'Blocked pawn stays on a2');
   assert.ok((s3.board[6][0]?.shieldCharges ?? 0) >= 1, 'Blocked Vela pawn MUST gain Aegis!');
+});
+
+test('Iron Thorns (Espinhos de Ferro): reflects exact Blood damage of captured piece (Pawn -2, Rook -6, Queen -8)', () => {
+  const s = makeBloodDecree(444);
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      s.board[r][c] = null;
+    }
+  }
+  s.board[7][0] = makePiece('king', 'white', 'w_king', true);
+  s.board[0][7] = makePiece('king', 'black', 'b_king', true);
+
+  // Place White pieces with Iron Thorns via Armadura de Espinhos & direct setup, and Black attackers
+  s.board[4][3] = makePiece('pawn', 'white', 'w_p_thorn', true);
+  s.board[4][4] = makePiece('rook', 'white', 'w_r_thorn', true);
+  s.board[4][5] = makePiece('queen', 'white', 'w_q_thorn', true);
+  s.board[3][3] = makePiece('rook', 'black', 'b_att_1', true);
+  s.board[3][4] = makePiece('rook', 'black', 'b_att_2', true);
+  s.board[3][5] = makePiece('rook', 'black', 'b_att_3', true);
+
+  // White plays Armadura de Espinhos (thorn_armor) on its Pawn at d4 (row 4, col 3)
+  s.turn = 'white';
+  s.turnPhase = 'pre_move';
+  s.players.white.mana = 10;
+  s.players.white.hand = ['thorn_armor'];
+  let next = dispatchGameAction(s, {
+    type: 'PLAY_CARD',
+    payload: { cardIndex: 0, targetPos: { row: 4, col: 3 } },
+  });
+  assert.ok((next.board[4][3]?.thornTurns ?? 0) > 0, 'Armadura de Espinhos must work on Pawns too');
+
+  // Inspect Pawn with Iron Thorns -> must show Reflete -2 PV
+  const pawnInsp = inspectPieceAt(next, { row: 4, col: 3 }, 'white', 'pt-BR');
+  assert.ok(pawnInsp?.activeEffects.some((e) => e.id === 'thorns' && e.turnsLabel === 'Reflete -2 PV'));
+
+  // Give Rook & Queen Iron Thorns too
+  next.board[4][4]!.thornTurns = 2;
+  next.board[4][5]!.thornTurns = 2;
+
+  // Move White King a1 -> b1 and pass to Black
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 7, col: 0 }, to: { row: 7, col: 1 } });
+  next = dispatchGameAction(next, { type: 'PASS_TURN' });
+  assert.equal(next.turn, 'black');
+
+  // 1) Black captures White Pawn (worth 2 PV) -> White loses -2 PV AND Black takes -2 PV reflected!
+  const wHpBefore1 = next.players.white.hp;
+  const bHpBefore1 = next.players.black.hp;
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 3, col: 3 }, to: { row: 4, col: 3 } });
+  assert.equal(next.players.white.hp, wHpBefore1 - 2, 'White loses 2 PV for captured Pawn');
+  assert.equal(next.players.black.hp, bHpBefore1 - 2, 'Black takes exact 2 PV reflected by Iron Thorns on Pawn');
+
+  // Pass back to Black for Rook capture test
+  next = dispatchGameAction(next, { type: 'PASS_TURN' });
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 7, col: 1 }, to: { row: 7, col: 0 } });
+  next = dispatchGameAction(next, { type: 'PASS_TURN' });
+  next.board[4][4]!.thornTurns = 2;
+  next.board[4][5]!.thornTurns = 2;
+
+  // 2) Black captures White Rook (worth 6 PV) -> White loses -6 PV AND Black takes -6 PV reflected!
+  const wHpBefore2 = next.players.white.hp;
+  const bHpBefore2 = next.players.black.hp;
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 3, col: 4 }, to: { row: 4, col: 4 } });
+  assert.equal(next.players.white.hp, wHpBefore2 - 6, 'White loses 6 PV for captured Rook');
+  assert.equal(next.players.black.hp, bHpBefore2 - 6, 'Black takes exact 6 PV reflected by Iron Thorns on Rook');
+
+  // 3) Black captures White Queen (worth 8 PV) -> White loses -8 PV AND Black takes -8 PV reflected!
+  next = dispatchGameAction(next, { type: 'PASS_TURN' });
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 7, col: 0 }, to: { row: 7, col: 1 } });
+  next = dispatchGameAction(next, { type: 'PASS_TURN' });
+  next.board[4][5]!.thornTurns = 2;
+  const wHpBefore3 = next.players.white.hp;
+  const bHpBefore3 = next.players.black.hp;
+  next = dispatchGameAction(next, { type: 'MOVE_PIECE', from: { row: 3, col: 5 }, to: { row: 4, col: 5 } });
+  assert.equal(next.players.white.hp, wHpBefore3 - 8, 'White loses 8 PV for captured Queen');
+  assert.equal(next.players.black.hp, bHpBefore3 - 8, 'Black takes exact 8 PV reflected by Iron Thorns on Queen');
+});
+
+test('Unified Round/Turn History Log: card + move + capture/thorns + check + checkmate all stay in ONE turn log block', () => {
+  // 1) Blood Decree single turn with card + capture + thorns reflection + check -> 1 block!
+  const s = makeBloodDecree(455);
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      s.board[r][c] = null;
+    }
+  }
+  s.board[7][0] = makePiece('king', 'white', 'w_k', true);
+  s.board[0][4] = makePiece('king', 'black', 'b_k', true);
+  s.board[4][4] = makePiece('pawn', 'black', 'b_p_thorn', true);
+  s.board[4][4]!.thornTurns = 2;
+  s.board[6][4] = makePiece('rook', 'white', 'w_r', true);
+  s.board[6][0] = makePiece('pawn', 'white', 'w_p', true);
+  s.turn = 'white';
+  s.turnPhase = 'pre_move';
+  s.players.white.mana = 10;
+  s.players.white.hand = ['thorn_armor'];
+
+  // White plays a card on a2 pawn, then Rook captures Thorn pawn on e4 AND puts Black King e8 in Check!
+  let next = dispatchGameAction(s, {
+    type: 'PLAY_CARD',
+    payload: { cardIndex: 0, targetPos: { row: 6, col: 0 } },
+  });
+  next = dispatchGameAction(next, {
+    type: 'MOVE_PIECE',
+    from: { row: 6, col: 4 },
+    to: { row: 4, col: 4 },
+  });
+
+  const blocks = groupHistoryByTurn(next.history, 10);
+  assert.equal(blocks.length, 1, 'Card + Capture + Thorns + Check in same turn must produce 1 unified log block');
+  assert.equal(blocks[0].turnOwner, 'white');
+  assert.equal(blocks[0].round, 4);
+  const types = blocks[0].events.map((e) => e.type);
+  assert.deepEqual(
+    types,
+    ['card', 'capture', 'trap_trigger', 'check'],
+    'All events from the turn must appear chronologically inside the single unified log block',
+  );
+
+  // 2) Crown Era Fool's Mate: move + checkmate stay together in Black's single turn log block
+  let fm = createInitialGameState({ mode: 'local', seed: 456 });
+  fm = dispatchGameAction(fm, { type: 'MOVE_PIECE', from: { row: 6, col: 5 }, to: { row: 5, col: 5 } }); // f2->f3
+  fm = dispatchGameAction(fm, { type: 'PASS_TURN' });
+  fm = dispatchGameAction(fm, { type: 'MOVE_PIECE', from: { row: 1, col: 4 }, to: { row: 3, col: 4 } }); // e7->e5
+  fm = dispatchGameAction(fm, { type: 'PASS_TURN' });
+  fm = dispatchGameAction(fm, { type: 'MOVE_PIECE', from: { row: 6, col: 6 }, to: { row: 4, col: 6 } }); // g2->g4
+  fm = dispatchGameAction(fm, { type: 'PASS_TURN' });
+  fm = dispatchGameAction(fm, { type: 'MOVE_PIECE', from: { row: 0, col: 3 }, to: { row: 4, col: 7 } }); // Qd8->h4#
+  assert.equal(fm.winReason, 'checkmate');
+
+  const fmBlocks = groupHistoryByTurn(fm.history, 10);
+  assert.equal(fmBlocks.length, 4, '4 half-turns = 4 unified turn log blocks');
+  assert.equal(fmBlocks[0].turnOwner, 'black', 'Newest block is Black Round 2');
+  assert.equal(fmBlocks[0].round, 2);
+  assert.deepEqual(
+    fmBlocks[0].events.map((e) => e.type),
+    ['move', 'game_over'],
+    'Checkmate must be grouped inside the same turn block as the winning Queen move',
+  );
 });
 
 test('ALL 54 CARDS execute cleanly end-to-end through dispatchGameAction without throwing or stalling', () => {

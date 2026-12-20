@@ -92,7 +92,7 @@ export const SandboxDrawer: React.FC<Props> = ({
         data-testid="sandbox-open-tab"
         onClick={onToggleOpen}
         aria-label={isPt ? 'Abrir Painel Sandbox' : 'Open Sandbox Drawer'}
-        className="fixed top-[62px] right-0 z-[46] flex items-center gap-1.5 pl-2.5 pr-3 py-2 rounded-l-md border border-r-0 border-[#C4B5FD]/75 bg-[#1B142C]/95 hover:bg-[#281E42] text-[#E9D5FF] shadow-[0_8px_24px_rgba(0,0,0,0.75)] transition-colors cursor-pointer"
+        className="hidden lg:flex fixed top-[62px] right-0 z-[46] items-center gap-1.5 pl-2.5 pr-3 py-2 rounded-l-md border border-r-0 border-[#C4B5FD]/75 bg-[#1B142C]/95 hover:bg-[#281E42] text-[#E9D5FF] shadow-[0_8px_24px_rgba(0,0,0,0.75)] transition-colors cursor-pointer"
       >
         <ChevronLeft className="w-3.5 h-3.5 text-[#F6DE8D]" />
         <Wrench className="w-3.5 h-3.5 text-[#C4B5FD]" />

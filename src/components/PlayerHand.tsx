@@ -62,7 +62,7 @@ interface PlayerHandProps {
 
 const SACRIFICE_REVIVE_ORDER: PieceType[] = ['queen', 'rook', 'bishop', 'knight', 'pawn'];
 
-export const PlayerHand: React.FC<PlayerHandProps> = ({
+export const PlayerHand: React.FC<PlayerHandProps> = React.memo(({
   player,
   era,
   roundNumber,
@@ -219,7 +219,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
       )}
 
       {/* Sleek Compact Player HUD Bar */}
-      <div className="relative w-full max-w-[840px] flex items-center justify-between gap-2 sm:gap-3 px-3 py-1.5 bg-gradient-to-b from-[#15131B]/95 via-[#0E0D13]/95 to-[#0A090E]/95 border border-[#D4AF37]/45 rounded-[5px] shadow-[0_10px_28px_rgba(0,0,0,0.78)]">
+      <div className="relative w-full max-w-[840px] flex items-center justify-between gap-1.5 sm:gap-3 px-2 sm:px-3 py-1 sm:py-1.5 bg-gradient-to-b from-[#15131B]/95 via-[#0E0D13]/95 to-[#0A090E]/95 border border-[#D4AF37]/45 rounded-[5px] shadow-[0_10px_28px_rgba(0,0,0,0.78)]">
         {/* Corner hairline filigree */}
         <span className="pointer-events-none absolute top-0.5 left-0.5 w-2 h-2 border-t border-l border-[#E8C96B]/70" />
         <span className="pointer-events-none absolute top-0.5 right-0.5 w-2 h-2 border-t border-r border-[#E8C96B]/70" />
@@ -227,30 +227,30 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
         <span className="pointer-events-none absolute bottom-0.5 right-0.5 w-2 h-2 border-b border-r border-[#E8C96B]/70" />
 
         {/* Left: Brass Nameplate + Sculpted Blood Bar + Mana Crystals & Reserve */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <span className="px-2 py-0.5 bg-gradient-to-b from-[#332814] to-[#1A140B] border border-[#E8C96B]/80 rounded-[2px] font-display text-[11px] font-bold tracking-[0.12em] text-[#FFE594] uppercase truncate max-w-[104px]">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <span className="hidden sm:inline-block shrink-0 px-2 py-0.5 bg-gradient-to-b from-[#332814] to-[#1A140B] border border-[#E8C96B]/80 rounded-[2px] font-display text-[10.5px] sm:text-[11px] font-bold tracking-[0.1em] sm:tracking-[0.12em] text-[#FFE594] uppercase truncate max-w-[116px]">
             {player.displayName}
           </span>
 
           {/* Blood HP */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#E05252] text-xs" aria-hidden="true">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <span className="text-[#E05252] text-[11px] sm:text-xs" aria-hidden="true">
               ♥
             </span>
-            <div className="hidden sm:block w-16 h-2 bg-[#161116] border border-[#C23B3B]/55 rounded-[2px] overflow-hidden">
+            <div className="hidden sm:block w-14 md:w-16 h-2 bg-[#161116] border border-[#C23B3B]/55 rounded-[2px] overflow-hidden">
               <div
                 className="h-full bg-gradient-to-r from-[#7A1818] via-[#B82F2F] to-[#E05252] transition-all duration-300"
                 style={{ width: `${hpPct}%` }}
               />
             </div>
-            <span className="font-mono text-xs font-bold text-[#F4EFE6] tabular-nums">
+            <span className="font-mono text-[11px] sm:text-xs font-bold text-[#F4EFE6] tabular-nums">
               {player.hp}/{player.maxHp}
             </span>
           </div>
 
           {/* Mana Gems + Reserve */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#F6DE8D] text-xs" aria-hidden="true">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <span className="text-[#F6DE8D] text-[11px] sm:text-xs" aria-hidden="true">
               ◆
             </span>
             <div className="hidden md:flex items-center gap-[2px] w-[70px]">
@@ -265,7 +265,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
                 />
               ))}
             </div>
-            <span className="font-mono text-xs font-bold text-[#F6DE8D] tabular-nums">
+            <span className="font-mono text-[11px] sm:text-xs font-bold text-[#F6DE8D] tabular-nums">
               {player.mana}/{player.maxMana}
             </span>
             {era === 'blood_decree' && player.manaReserve > 0 && (
@@ -415,13 +415,13 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
                 : 'Blood Sacrifice (1×/turn): -2 HP to draw or 2× HP to revive piece'
             }
             className={[
-              'px-2.5 py-1 min-h-[34px] text-[10.5px] font-display font-bold uppercase tracking-wider rounded-[3px] border transition-all whitespace-nowrap',
+              'px-2 sm:px-2.5 py-1 min-h-[34px] text-[10px] sm:text-[10.5px] font-display font-bold uppercase tracking-wider rounded-[3px] border transition-all whitespace-nowrap',
               canUseBloodSacrifice
                 ? 'bg-[#2A1015] hover:bg-[#3D161D] text-[#FCA5A5] border-[#E05252]/80 shadow-[0_0_12px_rgba(194,59,59,0.35)] cursor-pointer'
                 : 'bg-[#15141C] text-[#615C6B] border-[#2C2A35] cursor-not-allowed opacity-60',
             ].join(' ')}
           >
-            🩸 {locale === 'pt-BR' ? 'Sacrifício' : 'Sacrifice'}
+            🩸 <span className="hidden sm:inline">{locale === 'pt-BR' ? 'Sacrifício' : 'Sacrifice'}</span>
           </button>
 
           {/* Sculpted Pass Turn CTA */}
@@ -434,7 +434,7 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
             }}
             data-testid="pass-turn-btn"
             className={[
-              'px-3.5 py-1 min-h-[34px] text-[11px] font-display font-bold uppercase tracking-widest rounded-[3px] border transition-all whitespace-nowrap',
+              'px-2.5 sm:px-3.5 py-1 min-h-[34px] text-[10px] sm:text-[11px] font-display font-bold uppercase tracking-wider sm:tracking-widest rounded-[3px] border transition-all whitespace-nowrap',
               isMyTurn && turnPhase === 'post_move'
                 ? 'bg-gradient-to-b from-[#E8C96B] to-[#C29B2B] hover:brightness-110 text-[#08080A] border-[#FFE594] shadow-[0_0_20px_rgba(212,175,55,0.5)] cursor-pointer'
                 : 'bg-[#15141C] text-[#6E6A75] border-[#2C2A35] cursor-not-allowed',
@@ -445,58 +445,63 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
         </div>
       </div>
 
-      {/* Bottom Row: Centered Hand Cards + Bottom-Right Clickable Deck Stack Icon on the SAME Horizontal Plane */}
-      <div className="relative mt-1.5 w-full max-w-[1060px] flex items-end justify-center min-h-[120px] sm:min-h-[132px]">
-        {handCount === 0 ? (
-          <div className="py-6 text-center text-xs text-[#7E7886] italic">
-            {t.hud.yourHand}: 0 / 8
-          </div>
-        ) : (
-          <div
-            data-testid="centered-hand-row"
-            className={[
-              'flex items-end justify-center max-w-[calc(100%-86px)] sm:max-w-[calc(100%-110px)] px-1',
-              handCount >= 7
-                ? '-space-x-2.5 sm:-space-x-1 md:space-x-0 md:gap-1.5'
-                : handCount >= 5
-                  ? '-space-x-1.5 sm:space-x-0 sm:gap-1.5 lg:gap-2'
-                  : 'gap-2 sm:gap-2.5',
-            ].join(' ')}
-          >
-            {player.hand.map((cardId, idx) => {
-              const card = getCardById(cardId);
-              if (!card) return null;
-              const isDiscardPick =
-                targetingStep === 'choose_discard' && selectedCardIndex !== idx;
-              const playable = isDiscardPick || (isMyTurn && canPlayAtIndex(idx));
-              const selected = selectedCardIndex === idx;
-              const reason = !playable ? getUnplayableReason?.(idx) : undefined;
-              return (
-                <TarotCardView
-                  key={`${cardId}-${idx}`}
-                  card={card}
-                  locale={locale}
-                  playable={playable}
-                  selected={selected}
-                  unplayableReason={reason}
-                  handMinimal
-                  onClick={() => {
-                    if (isDiscardPick && onPickAshPactDiscard) {
-                      onPickAshPactDiscard(idx);
-                    } else {
-                      onSelectCard(idx);
-                    }
-                  }}
-                  onHoverCard={(hovered, hoverReason) =>
-                    onHoverCard(hovered, undefined, hoverReason)
-                  }
-                />
-              );
-            })}
-          </div>
-        )}
+      {/* Bottom Row: Non-Overlapping Hand Cards + Dedicated Right Deck Stack Icon across PC, Laptop, Tablet & Mobile */}
+      <div className="relative mt-0.5 sm:mt-1 w-full max-w-[1060px] flex items-end justify-between gap-2 sm:gap-3 min-h-[100px] sm:min-h-[120px] lg:min-h-[124px]">
+        {/* Symmetric Left Spacer on md+ so the centered hand stays aligned with the board while never touching the Deck */}
+        <div className="hidden md:block w-[72px] shrink-0" aria-hidden="true" />
 
-        {/* Bottom-Right Clickable Deck Stack Icon (same horizontal horizon as hand cards!) */}
+        <div className="flex-1 min-w-0 flex items-end justify-start sm:justify-center overflow-x-auto overflow-y-visible pt-2 pb-0.5 px-1">
+          {handCount === 0 ? (
+            <div className="w-full py-6 text-center text-xs text-[#7E7886] italic">
+              {t.hud.yourHand}: 0 / 8
+            </div>
+          ) : (
+            <div
+              data-testid="centered-hand-row"
+              className={[
+                'flex items-end justify-center mx-auto',
+                handCount >= 7
+                  ? '-space-x-2 sm:-space-x-1 md:space-x-0 md:gap-1.5'
+                  : handCount >= 5
+                    ? '-space-x-1 sm:space-x-0 sm:gap-1.5 lg:gap-2'
+                    : 'gap-1.5 sm:gap-2.5',
+              ].join(' ')}
+            >
+              {player.hand.map((cardId, idx) => {
+                const card = getCardById(cardId);
+                if (!card) return null;
+                const isDiscardPick =
+                  targetingStep === 'choose_discard' && selectedCardIndex !== idx;
+                const playable = isDiscardPick || (isMyTurn && canPlayAtIndex(idx));
+                const selected = selectedCardIndex === idx;
+                const reason = !playable ? getUnplayableReason?.(idx) : undefined;
+                return (
+                  <TarotCardView
+                    key={`${cardId}-${idx}`}
+                    card={card}
+                    locale={locale}
+                    playable={playable}
+                    selected={selected}
+                    unplayableReason={reason}
+                    handMinimal
+                    onClick={() => {
+                      if (isDiscardPick && onPickAshPactDiscard) {
+                        onPickAshPactDiscard(idx);
+                      } else {
+                        onSelectCard(idx);
+                      }
+                    }}
+                    onHoverCard={(hovered, hoverReason) =>
+                      onHoverCard(hovered, undefined, hoverReason)
+                    }
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Dedicated Non-Overlapping Right Deck Stack Icon */}
         <button
           type="button"
           data-testid="deck-viewer-btn"
@@ -511,19 +516,20 @@ export const PlayerHand: React.FC<PlayerHandProps> = ({
               ? 'Ver cartas restantes no baralho (sem revelar a ordem de compra)'
               : 'View remaining cards in deck (draw order hidden)'
           }
-          className="group absolute right-1 sm:right-3 bottom-1 flex flex-col items-center gap-1 p-1.5 rounded-[5px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#17151E]/95 to-[#0B0A0F]/95 hover:border-[#FFE594] hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.85)] transition-all cursor-pointer"
+          className="group shrink-0 mb-0.5 flex flex-col items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-[5px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#17151E]/95 to-[#0B0A0F]/95 hover:border-[#FFE594] hover:-translate-y-1 shadow-[0_10px_24px_rgba(0,0,0,0.85)] transition-all cursor-pointer"
         >
           <div className="relative">
-            <DeckStackIcon className="w-10 h-12 sm:w-12 sm:h-14" />
-            <span className="absolute -top-1.5 -right-1.5 min-w-[22px] h-[20px] px-1 rounded-[3px] bg-[#0B0A0F] border border-[#E8C96B] font-mono text-[11px] font-bold text-[#F6DE8D] flex items-center justify-center tabular-nums shadow">
+            <DeckStackIcon className="w-9 h-11 sm:w-11 sm:h-13" />
+            <span className="absolute -top-1.5 -right-1.5 min-w-[20px] sm:min-w-[22px] h-[18px] sm:h-[20px] px-1 rounded-[3px] bg-[#0B0A0F] border border-[#E8C96B] font-mono text-[10px] sm:text-[11px] font-bold text-[#F6DE8D] flex items-center justify-center tabular-nums shadow">
               {player.deck.length}
             </span>
           </div>
-          <span className="font-display text-[9px] font-bold uppercase tracking-widest text-[#E8C96B] group-hover:text-[#FFE594]">
+          <span className="font-display text-[8.5px] sm:text-[9px] font-bold uppercase tracking-widest text-[#E8C96B] group-hover:text-[#FFE594]">
             {locale === 'pt-BR' ? 'Baralho' : 'Deck'}
           </span>
         </button>
       </div>
     </section>
   );
-};
+});
+PlayerHand.displayName = 'PlayerHand';

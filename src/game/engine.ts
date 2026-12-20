@@ -243,6 +243,7 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
     deckPlayMode,
     turn: 'white',
     turnPhase: 'pre_move',
+    turnIndex: 1,
     roundNumber: initRound,
     era: initEra,
     board: createInitialBoard(),
@@ -323,13 +324,15 @@ export function createInitialGameState(opts: InitGameOptions): GameState {
 function pushLog(state: GameState, entry: Omit<GameEventLog, 'id' | 'seq' | 'round'>): void {
   state.seq += 1;
   state.history.push({
+    turnIndex: state.turnIndex,
+    turnOwner: state.turn,
     ...entry,
     id: `ev_${state.seq}_${Date.now()}`,
     seq: state.seq,
     round: state.roundNumber,
   });
-  if (state.history.length > 120) {
-    state.history = state.history.slice(-120);
+  if (state.history.length > 240) {
+    state.history = state.history.slice(-240);
   }
 }
 
@@ -1399,12 +1402,12 @@ function executeMovePiece(
       });
     }
 
-    // Armor of Thorns reflection
-    if (target.thornTurns > 0 && target.thornDamage > 0 && !next.winner) {
+    // Iron Thorns reflection: reflects the exact Blood damage suffered by the captured piece!
+    if (target.thornTurns > 0 && bloodDamage > 0 && !next.winner) {
       const ref = applyBloodDamageAndMana(
         next,
         moving.color,
-        target.thornDamage,
+        bloodDamage,
         GAME_BALANCE.defaultBloodToManaRatio,
       );
       pushLog(next, {
@@ -1415,8 +1418,8 @@ function executeMovePiece(
         targetPos: to,
         bloodDamage: ref.bloodDamage,
         manaGained: ref.manaGained,
-        summaryPt: `Armadura de Espinhos refletiu -${ref.bloodDamage} PV!`,
-        summaryEn: `Armor of Thorns reflected -${ref.bloodDamage} HP!`,
+        summaryPt: `Espinhos de Ferro refletiu -${ref.bloodDamage} PV (+${ref.manaGained} Mana)!`,
+        summaryEn: `Iron Thorns reflected -${ref.bloodDamage} HP (+${ref.manaGained} Mana)!`,
       });
     }
 
@@ -1433,12 +1436,31 @@ function executeMovePiece(
             next.board[adj.row][adj.col] = null;
             next.players[enemyColor].graveyard.push(ap.type);
             next.players[moving.color].capturesCount += 1;
-            applyBloodDamageAndMana(
+            const cleaveRes = applyBloodDamageAndMana(
               next,
               enemyColor,
               GAME_BALANCE.pieceBloodDamage[ap.type],
               GAME_BALANCE.defaultBloodToManaRatio,
             );
+            if (ap.thornTurns > 0 && cleaveRes.bloodDamage > 0 && !next.winner) {
+              const ref = applyBloodDamageAndMana(
+                next,
+                moving.color,
+                cleaveRes.bloodDamage,
+                GAME_BALANCE.defaultBloodToManaRatio,
+              );
+              pushLog(next, {
+                actor: enemyColor,
+                type: 'trap_trigger',
+                vfxId: 'mirror_shatter',
+                sfxId: 'mirror_curse',
+                targetPos: adj,
+                bloodDamage: ref.bloodDamage,
+                manaGained: ref.manaGained,
+                summaryPt: `Espinhos de Ferro refletiu -${ref.bloodDamage} PV (+${ref.manaGained} Mana)!`,
+                summaryEn: `Iron Thorns reflected -${ref.bloodDamage} HP (+${ref.manaGained} Mana)!`,
+              });
+            }
           }
           cleaved += 1;
         }
@@ -1826,7 +1848,7 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
       case 'apply_thorns': {
         if (targetPiece) {
           targetPiece.thornTurns = Math.max(targetPiece.thornTurns, eff.durationRounds);
-          targetPiece.thornDamage = eff.damage;
+          targetPiece.thornDamage = GAME_BALANCE.pieceBloodDamage[targetPiece.type];
         }
         break;
       }
@@ -1876,12 +1898,31 @@ function executePlayCard(state: GameState, payload: CardPlayPayload): GameState 
               next.board[secondPos.row][secondPos.col] = null;
               enemy.graveyard.push(victim.type);
               actor.capturesCount += 1;
-              applyBloodDamageAndMana(
+              const snipeRes = applyBloodDamageAndMana(
                 next,
                 enemyColor,
                 GAME_BALANCE.pieceBloodDamage[victim.type],
                 GAME_BALANCE.defaultBloodToManaRatio,
               );
+              if (victim.thornTurns > 0 && snipeRes.bloodDamage > 0 && !next.winner) {
+                const ref = applyBloodDamageAndMana(
+                  next,
+                  color,
+                  snipeRes.bloodDamage,
+                  GAME_BALANCE.defaultBloodToManaRatio,
+                );
+                pushLog(next, {
+                  actor: enemyColor,
+                  type: 'trap_trigger',
+                  vfxId: 'mirror_shatter',
+                  sfxId: 'mirror_curse',
+                  targetPos: secondPos,
+                  bloodDamage: ref.bloodDamage,
+                  manaGained: ref.manaGained,
+                  summaryPt: `Espinhos de Ferro refletiu -${ref.bloodDamage} PV (+${ref.manaGained} Mana)!`,
+                  summaryEn: `Iron Thorns reflected -${ref.bloodDamage} HP (+${ref.manaGained} Mana)!`,
+                });
+              }
             }
           }
         }
@@ -2568,7 +2609,10 @@ function executePassTurn(state: GameState, reason: 'manual' | 'timeout' = 'manua
           if (p.shieldTurns === 0) p.shieldCharges = 0;
         }
         if (p.counterShackleTurns > 0) p.counterShackleTurns -= 1;
-        if (p.thornTurns > 0) p.thornTurns -= 1;
+        if (p.thornTurns > 0) {
+          p.thornTurns -= 1;
+          if (p.thornTurns <= 0) p.thornDamage = 0;
+        }
       }
     }
   }
@@ -2589,38 +2633,44 @@ function executePassTurn(state: GameState, reason: 'manual' | 'timeout' = 'manua
     }
   }
 
-  // Advance round counter when Black passes to White
+  // Advance round counter when Black passes to White and switch active turn
   next.eraShiftBanner = false;
   let justEnteredBloodDecree = false;
   if (endingColor === 'black') {
     next.roundNumber += 1;
-    if (next.era === 'crown_era' && next.roundNumber > GAME_BALANCE.checkmateEraRounds) {
-      next.era = 'blood_decree';
-      next.eraShiftBanner = true;
-      justEnteredBloodDecree = true;
-      const openingReserve = getManaReserveForRound(next.roundNumber);
-      for (const col of ['white', 'black'] as const) {
-        next.players[col].mana = Math.min(
-          next.players[col].maxMana,
-          GAME_BALANCE.bloodDecreeOpeningMana,
-        );
-        next.players[col].manaReserve = openingReserve;
-      }
-      pushLog(next, {
-        actor: startingColor,
-        type: 'era_shift',
-        sfxId: 'blood_decree_bell',
-        summaryPt: `O DECRETO DO SANGUE começou (Rodada ${next.roundNumber})! Cartas liberadas com 6 de Mana · Rei vulnerável (-15 PV) · vença zerando 45 PV!`,
-        summaryEn: `THE BLOOD DECREE has begun (Round ${next.roundNumber})! Cards unlocked with 6 Mana · King vulnerable (-15 HP) · win by draining 45 HP!`,
-      });
-    }
   }
 
-  // Switch turn
+  // Switch turn BEFORE pushing new-turn events (era_shift, vigil/omen triggers, overdraw burn)
   next.turn = startingColor;
+  next.turnIndex = (next.turnIndex ?? 1) + 1;
   next.turnPhase = 'pre_move';
   next.activeBuff = null;
   next.lastBurnEvent = null;
+
+  if (
+    endingColor === 'black' &&
+    next.era === 'crown_era' &&
+    next.roundNumber > GAME_BALANCE.checkmateEraRounds
+  ) {
+    next.era = 'blood_decree';
+    next.eraShiftBanner = true;
+    justEnteredBloodDecree = true;
+    const openingReserve = getManaReserveForRound(next.roundNumber);
+    for (const col of ['white', 'black'] as const) {
+      next.players[col].mana = Math.min(
+        next.players[col].maxMana,
+        GAME_BALANCE.bloodDecreeOpeningMana,
+      );
+      next.players[col].manaReserve = openingReserve;
+    }
+    pushLog(next, {
+      actor: startingColor,
+      type: 'era_shift',
+      sfxId: 'blood_decree_bell',
+      summaryPt: `O DECRETO DO SANGUE começou (Rodada ${next.roundNumber})! Cartas liberadas com 6 de Mana · Rei vulnerável (-15 PV) · vença zerando 45 PV!`,
+      summaryEn: `THE BLOOD DECREE has begun (Round ${next.roundNumber})! Cards unlocked with 6 Mana · King vulnerable (-15 HP) · win by draining 45 HP!`,
+    });
+  }
 
   const incoming = next.players[startingColor];
   incoming.instantPlayedThisTurn = false;
@@ -2783,7 +2833,7 @@ function executeSandboxMutate(state: GameState, mutation: SandboxMutation): Game
             p.shackledTurns = Math.max(2, p.shackledTurns);
           } else if (mutation.effect === 'thorns') {
             p.thornTurns = Math.max(2, p.thornTurns);
-            p.thornDamage = 4;
+            p.thornDamage = GAME_BALANCE.pieceBloodDamage[p.type];
           } else if (mutation.effect === 'clear') {
             p.shieldCharges = 0;
             p.shieldTurns = 0;
@@ -2799,6 +2849,9 @@ function executeSandboxMutate(state: GameState, mutation: SandboxMutation): Game
       break;
     }
     case 'force_turn': {
+      if (mutation.color !== next.turn) {
+        next.turnIndex = (next.turnIndex ?? 1) + 1;
+      }
       next.turn = mutation.color;
       next.turnPhase = mutation.phase ?? 'pre_move';
       next.players[mutation.color].instantPlayedThisTurn = false;

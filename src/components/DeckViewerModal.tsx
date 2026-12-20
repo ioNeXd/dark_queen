@@ -23,11 +23,11 @@ export const DeckViewerModal: React.FC<Props> = ({ deckIds, locale, onClose }) =
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[85vh] flex flex-col rounded-md border border-[#D4AF37]/50 bg-[#100f16] shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden"
+        className="relative w-full max-w-4xl max-h-[88dvh] flex flex-col rounded-md border border-[#D4AF37]/50 bg-[#100f16] shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

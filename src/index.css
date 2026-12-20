@@ -153,10 +153,10 @@ body,
 }
 
 @keyframes dq-float-ash {
-  0% { transform: translateY(0px) translateX(0px); opacity: 0; }
+  0% { transform: translate3d(0px, 0px, 0); opacity: 0; }
   20% { opacity: 0.65; }
   80% { opacity: 0.45; }
-  100% { transform: translateY(-110px) translateX(18px); opacity: 0; }
+  100% { transform: translate3d(18px, -110px, 0); opacity: 0; }
 }
 
 @keyframes dq-spin-slow {
@@ -169,6 +169,40 @@ body,
   20% { transform: translate3d(-4px, 2px, 0); }
   40% { transform: translate3d(4px, -2px, 0); }
   65% { transform: translate3d(-2px, 1px, 0); }
+}
+
+@keyframes dq-turn-banner {
+  0% { opacity: 0; transform: scale(0.88) translateY(8px); }
+  14% { opacity: 1; transform: scale(1.02) translateY(0); }
+  24% { opacity: 1; transform: scale(1) translateY(0); }
+  82% { opacity: 1; transform: scale(1) translateY(0); }
+  100% { opacity: 0; transform: scale(0.97) translateY(-6px); }
+}
+
+@keyframes dq-piece-land {
+  0% { opacity: 0.78; transform: translateY(-7px) scale(1.1); }
+  62% { opacity: 1; transform: translateY(1.5px) scale(0.97); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dq-modal-in {
+  0% { opacity: 0; transform: translateY(10px) scale(0.965); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes dq-card-reveal {
+  0% { opacity: 0; transform: translateX(-14px) scale(0.94); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes dq-drawer-in {
+  0% { opacity: 0; transform: translateX(24px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes dq-check-pulse {
+  0%, 100% { box-shadow: inset 0 0 14px rgba(224, 82, 82, 0.55); }
+  50% { box-shadow: inset 0 0 26px rgba(255, 77, 77, 0.92); }
 }
 
 .animate-dq-breathe,
@@ -189,6 +223,27 @@ body,
 .animate-spin-slow { animation: dq-spin-slow 48s linear infinite; }
 .animate-dq-shake,
 .animate-board-shake { animation: dq-board-shake 0.36s ease-out; }
+.animate-turn-banner {
+  animation: dq-turn-banner 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+.animate-piece-land {
+  animation: dq-piece-land 0.21s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+.animate-modal-in {
+  animation: dq-modal-in 0.19s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+.animate-card-reveal {
+  animation: dq-card-reveal 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-drawer-in {
+  animation: dq-drawer-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-check-pulse {
+  animation: dq-check-pulse 1.35s ease-in-out infinite;
+}
 
 /* Reduced motion compliance */
 @media (prefers-reduced-motion: reduce) {
@@ -199,7 +254,13 @@ body,
   .animate-dq-ash,
   .animate-float-ash,
   .animate-dq-spin-slow,
-  .animate-spin-slow {
+  .animate-spin-slow,
+  .animate-turn-banner,
+  .animate-piece-land,
+  .animate-modal-in,
+  .animate-card-reveal,
+  .animate-drawer-in,
+  .animate-check-pulse {
     animation: none !important;
   }
   .dq-board-plane-45,
@@ -223,7 +284,13 @@ body,
 .reduced-motion .animate-dq-spin-slow,
 .reduced-motion .animate-spin-slow,
 .reduced-motion .animate-dq-shake,
-.reduced-motion .animate-board-shake {
+.reduced-motion .animate-board-shake,
+.reduced-motion .animate-turn-banner,
+.reduced-motion .animate-piece-land,
+.reduced-motion .animate-modal-in,
+.reduced-motion .animate-card-reveal,
+.reduced-motion .animate-drawer-in,
+.reduced-motion .animate-check-pulse {
   animation: none !important;
 }
 
@@ -242,3 +309,18 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: #d4af37;
 }
+
+/* Rendering & compositor containment utilities */
+.dq-contain-layout {
+  contain: layout style paint;
+}
+
+.dq-contain-strict {
+  contain: strict;
+}
+
+.dq-catalog-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 185px 252px;
+}
+

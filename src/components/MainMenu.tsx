@@ -9,6 +9,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
+import { soundEngine } from '../audio/soundEngine';
 import { GAME_BALANCE } from '../config/balance';
 import { ALL_CARD_IDS, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
 import { TITLE_KEY_ART_URL } from '../data/scenes';
@@ -263,6 +264,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         <img
           src={TITLE_KEY_ART_URL}
           alt=""
+          width={1344}
+          height={756}
+          fetchPriority="high"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover object-[66%_26%] opacity-100"
         />
@@ -326,9 +330,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       </header>
 
       {/* Center Stage: Left Carved Obsidian Command Altar + Right Gothic Tarot Showcase */}
-      <div className="relative z-20 flex-1 flex items-center justify-between px-4 sm:px-10 lg:px-14 max-w-[1400px] w-full mx-auto gap-8 min-h-0">
+      <div className="relative z-20 flex-1 overflow-y-auto flex items-center justify-between px-3.5 sm:px-10 lg:px-14 py-3 sm:py-4 max-w-[1400px] w-full mx-auto gap-8 min-h-0">
         {/* Left Carved Obsidian & Brass Altar Card */}
-        <section className="relative w-full max-w-[454px] p-5 sm:p-6 rounded-[6px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#16141E]/95 via-[#0F0E15]/96 to-[#09080D]/96 shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_40px_rgba(212,175,55,0.08)]">
+        <section className="relative my-auto w-full max-w-[454px] p-4 sm:p-6 rounded-[6px] border border-[#D4AF37]/55 bg-gradient-to-b from-[#16141E]/95 via-[#0F0E15]/96 to-[#09080D]/96 shadow-[0_24px_70px_rgba(0,0,0,0.92),0_0_40px_rgba(212,175,55,0.08)]">
           {/* Inner engraved brass trim line */}
           <div className="pointer-events-none absolute inset-[5px] border border-[#D4AF37]/20 rounded-[3px]" />
           {renderCornerBrackets()}
@@ -354,14 +358,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
 
             {/* Player Chest Badge Nameplate Input */}
-            <label className="block space-y-1">
+            <label htmlFor="dq-player-nameplate" className="block space-y-1">
               <span className="block text-[10px] font-display uppercase tracking-[0.18em] text-[#E8C96B]">
                 {t.menu.badgeLabel}
               </span>
               <div className="relative">
                 <input
+                  id="dq-player-nameplate"
                   type="text"
                   maxLength={16}
+                  aria-label={t.menu.badgeLabel}
                   value={prefs.playerName}
                   onChange={(e) => onUpdatePrefs({ ...prefs, playerName: e.target.value })}
                   placeholder={GAME_BALANCE.defaultPlayerBadgeName}
@@ -375,8 +381,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <button
                 type="button"
                 data-start="true"
-                onClick={() => setSubModal('bot')}
-                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[46px] bg-gradient-to-r from-[#D4AF37] via-[#E5C45F] to-[#D4AF37] hover:brightness-110 text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] border border-[#FFF0B3]/70 shadow-[0_8px_26px_rgba(212,175,55,0.3)] transition-all cursor-pointer"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setSubModal('bot');
+                }}
+                className="group w-full flex items-center justify-between px-4 py-2.5 min-h-[46px] bg-gradient-to-r from-[#D4AF37] via-[#E5C45F] to-[#D4AF37] hover:brightness-110 active:scale-[0.985] text-[#08080A] font-display text-sm font-bold uppercase tracking-[0.15em] rounded-[3px] border border-[#FFF0B3]/70 shadow-[0_8px_26px_rgba(212,175,55,0.3)] transition-all cursor-pointer"
               >
                 <span>♟ {t.menu.playBot}</span>
                 <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -384,8 +393,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSubModal('local')}
-                className="group w-full flex items-center justify-between px-4 py-2 min-h-[42px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setSubModal('local');
+                }}
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] active:scale-[0.985] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-all cursor-pointer"
               >
                 <span>⚔ {t.menu.playLocal}</span>
                 <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -394,8 +406,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <button
                 type="button"
                 data-testid="open-p2p-btn"
-                onClick={() => setSubModal('p2p')}
-                className="group w-full flex items-center justify-between px-4 py-2 min-h-[42px] bg-[#14131C]/95 hover:bg-[#1E1C2A] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  setSubModal('p2p');
+                }}
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[44px] bg-[#14131C]/95 hover:bg-[#1E1C2A] active:scale-[0.985] border border-[#D4AF37]/50 hover:border-[#E8C96B] text-[#F4EFE6] font-display text-xs sm:text-sm font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-all cursor-pointer"
               >
                 <span>✦ {t.menu.onlineRoom}</span>
                 <span className="text-[#D4AF37] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -404,8 +419,11 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <button
                 type="button"
                 data-testid="open-sandbox-btn"
-                onClick={onStartSandbox}
-                className="group w-full flex items-center justify-between px-4 py-2 min-h-[40px] bg-[#171224]/95 hover:bg-[#221A34] border border-[#A78BFA]/50 hover:border-[#C4B5FD] text-[#E9D5FF] font-display text-xs font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-colors cursor-pointer"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onStartSandbox();
+                }}
+                className="group w-full flex items-center justify-between px-4 py-2 min-h-[42px] bg-[#171224]/95 hover:bg-[#221A34] active:scale-[0.985] border border-[#A78BFA]/50 hover:border-[#C4B5FD] text-[#E9D5FF] font-display text-xs font-semibold uppercase tracking-[0.14em] rounded-[3px] transition-all cursor-pointer"
               >
                 <span>⚗ {prefs.locale === 'pt-BR' ? 'Modo Sandbox (Testar)' : 'Sandbox Mode (Dev)'}</span>
                 <span className="text-[#C4B5FD] transition-transform group-hover:translate-x-1" aria-hidden="true">→</span>
@@ -416,31 +434,43 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <button
                   type="button"
                   data-testid="open-catalog-btn"
-                  onClick={() => onOpenCatalog('catalog')}
-                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenCatalog('catalog');
+                  }}
+                  className="px-2.5 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] active:scale-[0.985] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-all cursor-pointer"
                 >
                   {t.menu.catalog}
                 </button>
                 <button
                   type="button"
                   data-testid="open-glossary-btn"
-                  onClick={onOpenGlossary}
-                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenGlossary();
+                  }}
+                  className="px-2.5 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] active:scale-[0.985] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-all cursor-pointer"
                 >
                   {prefs.locale === 'pt-BR' ? 'Glossário' : 'Glossary'}
                 </button>
                 <button
                   type="button"
                   data-testid="open-tutorial-btn"
-                  onClick={onOpenTutorial}
-                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenTutorial();
+                  }}
+                  className="px-2.5 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] active:scale-[0.985] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-all cursor-pointer"
                 >
                   {t.menu.tutorial}
                 </button>
                 <button
                   type="button"
-                  onClick={onOpenSettings}
-                  className="px-2.5 py-2 min-h-[38px] bg-[#0D0C12] hover:bg-[#1A1824] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-colors cursor-pointer"
+                  onClick={() => {
+                    soundEngine.playUiClick();
+                    onOpenSettings();
+                  }}
+                  className="px-2.5 py-2 min-h-[40px] bg-[#0D0C12] hover:bg-[#1A1824] active:scale-[0.985] border border-[#D4AF37]/35 hover:border-[#E8C96B]/75 text-[#DED8CC] hover:text-[#F6DE8D] text-[10.5px] font-display font-semibold uppercase tracking-[0.11em] rounded-[3px] transition-all cursor-pointer"
                 >
                   {t.menu.settings}
                 </button>
@@ -486,24 +516,28 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t.menu.playBot}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+          onClick={() => setSubModal('none')}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#050507]/85 backdrop-blur-[2px]"
         >
-          <div className="relative w-full max-w-[520px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-[520px] max-h-[90dvh] flex flex-col bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
+          >
             {renderCornerBrackets()}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A] shrink-0">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.menu.playBot}
               </h2>
               <button
                 type="button"
                 onClick={() => setSubModal('none')}
-                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+                className="px-3 py-1.5 min-h-[36px] text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
               >
                 {t.menu.close}
               </button>
             </div>
 
-            <div className="p-5 space-y-5">
+            <div className="p-4 sm:p-5 space-y-5 overflow-y-auto">
               {/* Difficulty */}
               <div className="space-y-2">
                 <div className="text-[11px] font-display uppercase tracking-widest text-[#E8C96B]">
@@ -548,24 +582,28 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t.menu.playLocal}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+          onClick={() => setSubModal('none')}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#050507]/85 backdrop-blur-[2px]"
         >
-          <div className="relative w-full max-w-[520px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-[520px] max-h-[90dvh] flex flex-col bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
+          >
             {renderCornerBrackets()}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A] shrink-0">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.menu.playLocal}
               </h2>
               <button
                 type="button"
                 onClick={() => setSubModal('none')}
-                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+                className="px-3 py-1.5 min-h-[36px] text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
               >
                 {t.menu.close}
               </button>
             </div>
 
-            <div className="p-5 space-y-5">
+            <div className="p-4 sm:p-5 space-y-5 overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="text-[11px] text-[#B8B2A6]">{t.setup.player1Name}</span>
@@ -611,11 +649,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={t.p2p.title}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+          onClick={() => {
+            onCancelP2P();
+            setSubModal('none');
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#050507]/85 backdrop-blur-[2px]"
         >
-          <div className="relative w-full max-w-[540px] bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-[540px] max-h-[90dvh] flex flex-col bg-gradient-to-b from-[#14131B] to-[#0B0A0F] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
+          >
             {renderCornerBrackets()}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A] shrink-0">
               <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#F4EFE6]">
                 {t.p2p.title}
               </h2>
@@ -625,13 +670,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   onCancelP2P();
                   setSubModal('none');
                 }}
-                className="px-3 py-1 text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
+                className="px-3 py-1.5 min-h-[36px] text-xs uppercase text-[#B8B2A6] hover:text-[#F4EFE6] cursor-pointer"
               >
                 {t.menu.close}
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
               {/* Create vs Join Tabs */}
               <div className="grid grid-cols-2 border border-[#D4AF37]/40 rounded-[3px] overflow-hidden">
                 <button

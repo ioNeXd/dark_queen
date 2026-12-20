@@ -5,7 +5,7 @@
  * - Build and persist Custom Decks (30–52 cards) in localStorage with copy-limit validation
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import { soundEngine } from '../audio/soundEngine';
 import { GAME_BALANCE } from '../config/balance';
 import { CARD_CATALOG, CLASS_DECK_PRESETS, getCardById } from '../data/cards';
@@ -45,6 +45,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
   const [timingFilter, setTimingFilter] = useState<'all' | CardTiming>('all');
   const [supremeOnly, setSupremeOnly] = useState(false);
   const [inspectedCard, setInspectedCard] = useState<CardDefinition | null>(CARD_CATALOG[4]);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
 
   // Deckbuilder state
   const [editingDeckId, setEditingDeckId] = useState<string>('');
@@ -56,18 +57,23 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
   ]);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
+  const deferredSearch = useDeferredValue(search);
+  const deferredFamily = useDeferredValue(familyFilter);
+  const deferredTiming = useDeferredValue(timingFilter);
+  const deferredSupreme = useDeferredValue(supremeOnly);
+
   const filteredCards = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return CARD_CATALOG.filter((card) => {
-      if (familyFilter !== 'all' && card.family !== familyFilter) return false;
-      if (timingFilter !== 'all' && card.timing !== timingFilter) return false;
-      if (supremeOnly && !card.isSupreme) return false;
+      if (deferredFamily !== 'all' && card.family !== deferredFamily) return false;
+      if (deferredTiming !== 'all' && card.timing !== deferredTiming) return false;
+      if (deferredSupreme && !card.isSupreme) return false;
       if (!q) return true;
       const name = pickText(card.name, locale).toLowerCase();
       const desc = pickText(card.description, locale).toLowerCase();
       return name.includes(q) || desc.includes(q) || String(card.cost) === q;
     });
-  }, [search, familyFilter, timingFilter, supremeOnly, locale]);
+  }, [deferredSearch, deferredFamily, deferredTiming, deferredSupreme, locale]);
 
   const cardCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -116,20 +122,37 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.catalog.title}
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#050507]/88"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#050507]/88 backdrop-blur-[2px]"
     >
-      <div className="relative flex flex-col w-full max-w-[1160px] max-h-[92vh] bg-[#0D0D12] border border-[#D4AF37]/55 rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative flex flex-col w-full max-w-[1160px] max-h-[92dvh] bg-[#0D0D12] border border-[#D4AF37]/55 rounded-[4px] shadow-[0_24px_70px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
+      >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-[#D4AF37]/30 bg-[#111117]">
-          <div className="flex items-center gap-3">
-            <h2 className="font-display text-lg sm:text-xl font-bold tracking-widest text-[#F4EFE6] uppercase">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 px-3.5 sm:px-4 py-3 border-b border-[#D4AF37]/30 bg-[#111117]">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base sm:text-xl font-bold tracking-wider sm:tracking-widest text-[#F4EFE6] uppercase truncate">
               {t.catalog.title}
             </h2>
-            <div className="flex items-center border border-[#D4AF37]/40 rounded-[3px] overflow-hidden">
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden px-3 py-1.5 min-h-[36px] shrink-0 border border-[#D4AF37]/45 bg-[#16151E] hover:bg-[#22202E] text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] rounded-[3px] cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between sm:justify-end gap-2.5">
+            <div className="grid grid-cols-2 sm:flex w-full sm:w-auto items-center border border-[#D4AF37]/40 rounded-[3px] overflow-hidden">
               <button
                 type="button"
-                onClick={() => setTab('catalog')}
-                className={`px-3 py-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer ${
+                onClick={() => {
+                  setTab('catalog');
+                  setMobileDetailOpen(false);
+                }}
+                className={`px-2.5 sm:px-3 py-1.5 min-h-[36px] text-[11px] sm:text-xs font-semibold uppercase tracking-wider cursor-pointer whitespace-nowrap ${
                   tab === 'catalog'
                     ? 'bg-[#D4AF37] text-[#08080A]'
                     : 'bg-[#15141C] text-[#C8C2B6] hover:text-[#F4EFE6]'
@@ -139,8 +162,11 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setTab('builder')}
-                className={`px-3 py-1.5 text-xs font-semibold uppercase tracking-wider cursor-pointer ${
+                onClick={() => {
+                  setTab('builder');
+                  setMobileDetailOpen(false);
+                }}
+                className={`px-2.5 sm:px-3 py-1.5 min-h-[36px] text-[11px] sm:text-xs font-semibold uppercase tracking-wider cursor-pointer whitespace-nowrap ${
                   tab === 'builder'
                     ? 'bg-[#D4AF37] text-[#08080A]'
                     : 'bg-[#15141C] text-[#C8C2B6] hover:text-[#F4EFE6]'
@@ -149,15 +175,15 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                 {t.catalog.deckBuilder}
               </button>
             </div>
-          </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 min-h-[38px] border border-[#D4AF37]/45 bg-[#16151E] hover:bg-[#22202E] text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] rounded-[3px] cursor-pointer"
-          >
-            {t.menu.close} (Esc)
-          </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="hidden sm:inline-flex items-center px-3 py-1.5 min-h-[38px] shrink-0 border border-[#D4AF37]/45 bg-[#16151E] hover:bg-[#22202E] text-xs font-semibold uppercase tracking-wider text-[#F4EFE6] rounded-[3px] cursor-pointer"
+            >
+              {t.menu.close} (Esc)
+            </button>
+          </div>
         </div>
 
         {/* Filter Bar */}
@@ -227,7 +253,7 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                   : GAME_BALANCE.maxCopiesStandardCard;
 
                 return (
-                  <div key={card.id} className="flex flex-col gap-1">
+                  <div key={card.id} className="flex flex-col gap-1 dq-catalog-card">
                     <TarotCardView
                       card={card}
                       locale={locale}
@@ -241,6 +267,8 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
                         setInspectedCard(card);
                         if (tab === 'builder') {
                           addCardToDeck(card);
+                        } else {
+                          setMobileDetailOpen(true);
                         }
                       }}
                     />
@@ -278,10 +306,30 @@ export const CatalogModal: React.FC<CatalogModalProps> = ({
             </div>
           </div>
 
-          {/* Right Sidebar: Inspector (Catalog Tab) OR Custom Deck Manager (Builder Tab) */}
-          <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#D4AF37]/30 bg-[#101016] p-4 overflow-y-auto">
+          {/* Right Sidebar: Inspector (Desktop Catalog OR Mobile On-Tap Sheet) & Custom Deck Manager */}
+          <aside
+            className={`w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-[#D4AF37]/30 bg-[#101016] p-3.5 sm:p-4 overflow-y-auto ${
+              tab === 'catalog'
+                ? mobileDetailOpen
+                  ? 'max-h-[52dvh] lg:max-h-none block'
+                  : 'hidden lg:block'
+                : 'max-h-[42dvh] lg:max-h-none block'
+            }`}
+          >
             {tab === 'catalog' && inspectedCard && (
               <div className="flex flex-col gap-3">
+                <div className="flex lg:hidden items-center justify-between pb-1 border-b border-[#D4AF37]/20">
+                  <span className="font-display text-xs uppercase tracking-wider text-[#E8C96B]">
+                    {pickText(inspectedCard.name, locale)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileDetailOpen(false)}
+                    className="px-2.5 py-1 text-[11px] uppercase text-[#C8C2B6] border border-[#D4AF37]/35 rounded-[2px] cursor-pointer"
+                  >
+                    ✕ {t.menu.close}
+                  </button>
+                </div>
                 <TarotCardView card={inspectedCard} locale={locale} showFullDescription />
 
                 <div className="p-3 bg-[#0B0B0F] border border-[#D4AF37]/30 rounded-[3px] space-y-2 text-xs">

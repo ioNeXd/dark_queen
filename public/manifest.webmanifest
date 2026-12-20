@@ -1,0 +1,21 @@
+{
+  "name": "DARK QUEEN — Xadrez Tático de Tarô Sombrio",
+  "short_name": "DARK QUEEN",
+  "description": "Xadrez tático de Tarô em estética Dark Art e gravura gótica com 54 cartas rituais, sistema Sangue→Mana, trilha Gothic Rock e salas online P2P.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08080A",
+  "theme_color": "#08080A",
+  "lang": "pt-BR",
+  "categories": ["games", "strategy"],
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='80' fill='%2308080A'/%3E%3Cpath d='M96 368L64 160l104 88L256 80l88 168 104-88-32 208z' fill='%2316141C' stroke='%23D4AF37' stroke-width='22' stroke-linejoin='round'/%3E%3Cpolygon points='256,208 288,272 256,336 224,272' fill='%23C23B3B'/%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

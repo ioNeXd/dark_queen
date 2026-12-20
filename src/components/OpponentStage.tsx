@@ -25,7 +25,7 @@ interface OpponentStageProps {
   onHoverCard?: (card: CardDefinition | null, contextNote?: string) => void;
 }
 
-export const OpponentStage: React.FC<OpponentStageProps> = ({
+export const OpponentStage: React.FC<OpponentStageProps> = React.memo(({
   opponent,
   locale,
   isOpponentTurn,
@@ -70,6 +70,9 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
             <img
               src={character.imageUrl}
               alt={opponent.displayName}
+              width={448}
+              height={600}
+              decoding="async"
               referrerPolicy="no-referrer"
               className={`w-full h-full object-cover object-top scale-[1.22] ${animClass}`}
             />
@@ -127,7 +130,7 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
         <span className="pointer-events-none absolute bottom-1 right-1 w-2.5 h-2.5 border-b border-r border-[#E8C96B]/75" />
 
         {/* Left: Sculpted Blood Vial & Golden Mana Crystals */}
-        <div className="flex flex-col gap-1 w-[216px]">
+        <div className="flex flex-col gap-1 w-[164px] lg:w-[216px] shrink-0">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-[#F29C9C] font-display font-bold tracking-wider uppercase flex items-center gap-1">
               <span aria-hidden="true">♥</span> {t.hud.bloodHp}
@@ -172,14 +175,14 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
 
         {/* Center: Ornate 2D Animated Character Portrait + Riveted Brass Chest Nameplate */}
         <div className="relative flex items-center gap-3">
-          {/* Warm candlelight halo behind opponent portrait */}
+          {/* Warm candlelight halo behind opponent portrait (pure radial gradient, zero GPU blur pass) */}
           <div
-            className="pointer-events-none absolute -left-3 -inset-y-1 w-[108px] rounded-full blur-xl opacity-35"
+            className="pointer-events-none absolute -left-5 -inset-y-2 w-[128px] rounded-full opacity-40"
             style={{
               background:
                 mood === 'hurt' || mood === 'check'
-                  ? 'radial-gradient(circle, rgba(194,59,59,0.85), transparent 72%)'
-                  : 'radial-gradient(circle, rgba(212,175,55,0.65), transparent 72%)',
+                  ? 'radial-gradient(circle, rgba(194,59,59,0.55) 0%, rgba(194,59,59,0.16) 45%, transparent 72%)'
+                  : 'radial-gradient(circle, rgba(212,175,55,0.45) 0%, rgba(212,175,55,0.14) 45%, transparent 72%)',
             }}
             aria-hidden="true"
           />
@@ -196,6 +199,9 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
             <img
               src={character.imageUrl}
               alt={`${opponent.displayName} — ${pickText(character.title, locale)}`}
+              width={448}
+              height={600}
+              decoding="async"
               referrerPolicy="no-referrer"
               className={`w-full h-full object-cover object-top scale-[1.2] ${animClass}`}
             />
@@ -236,7 +242,7 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
         </div>
 
         {/* Right: Sculpted Fanned Tarot Hand (Face-Down unless revealed by Clairvoyant Eye!) */}
-        <div className="relative flex flex-col items-end w-[230px]">
+        <div className="relative flex flex-col items-end w-[176px] lg:w-[230px] shrink-0">
           <div className="text-[10.5px] text-[#B8B2A6] mb-1 font-medium flex items-center gap-1.5">
             <span>{formatTemplate(t.hud.opponentCards, { count: handCount })}</span>
             {revealedSet.size > 0 && (
@@ -274,6 +280,10 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
                       <img
                         src={plate.imageUrl}
                         alt={pickText(revealedCard.name, locale)}
+                        width={560}
+                        height={750}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                         style={{
@@ -329,4 +339,5 @@ export const OpponentStage: React.FC<OpponentStageProps> = ({
       )}
     </section>
   );
-};
+});
+OpponentStage.displayName = 'OpponentStage';

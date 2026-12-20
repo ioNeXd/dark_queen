@@ -13,6 +13,7 @@ import { SCENE_REGISTRY } from '../data/scenes';
 import { getDict, pickText } from '../i18n';
 import type { CardDefinition, Locale } from '../game/types';
 import { EffectRichText } from './EffectRichText';
+import { useHoveredCardInfo } from './hoverCardStore';
 import { CardMotifIllustration } from './WoodcutArt';
 
 interface CardHoverInspectorProps {
@@ -48,7 +49,7 @@ const TIMING_STYLE: Record<
   },
 };
 
-export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
+export const CardHoverInspector: React.FC<CardHoverInspectorProps> = React.memo(({
   card,
   locale,
   contextNote,
@@ -78,6 +79,9 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
         <img
           src={plate.imageUrl}
           alt={cardName}
+          width={560}
+          height={750}
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover"
           style={{
@@ -183,4 +187,19 @@ export const CardHoverInspector: React.FC<CardHoverInspectorProps> = ({
       </div>
     </aside>
   );
-};
+});
+CardHoverInspector.displayName = 'CardHoverInspector';
+
+export const CardHoverInspectorHost: React.FC<{ locale: Locale }> = React.memo(({ locale }) => {
+  const hovered = useHoveredCardInfo();
+  return (
+    <CardHoverInspector
+      card={hovered?.card ?? null}
+      locale={locale}
+      contextNote={hovered?.contextNote}
+      unplayableReason={hovered?.unplayableReason}
+    />
+  );
+});
+CardHoverInspectorHost.displayName = 'CardHoverInspectorHost';
+

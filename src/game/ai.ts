@@ -285,7 +285,7 @@ function chooseBestMove(
   const moves = getAllLegalMovesForColor(state, color);
   if (moves.length === 0) return null;
 
-  const scored: Array<{ move: LegalMove; score: number }> = [];
+  const candidates: Array<{ move: LegalMove; afterMove: GameState; score: number }> = [];
 
   for (const move of moves) {
     const promo: PieceType | undefined = move.isPromotion ? 'queen' : undefined;
@@ -305,43 +305,61 @@ function chooseBestMove(
       score += 8;
     }
 
-    // Grandmaster performs 1-ply opponent reply check on top candidates
-    if (difficulty === 'grandmaster' && afterMove.status !== 'checkmate' && afterMove.status !== 'blood_victory') {
-      const afterPass = dispatchGameAction(afterMove, { type: 'PASS_TURN' });
-      const oppColor = oppositeColor(color);
-      const oppMoves = getAllLegalMovesForColor(afterPass, oppColor);
-      // Sample captures and checks for speed
-      let worstReply = score;
-      const tacticalReplies = oppMoves
-        .filter((m) => m.kind === 'classic_capture' || m.kind === 'enchanted_capture')
-        .slice(0, 12);
-      for (const reply of tacticalReplies) {
-        const afterReply = dispatchGameAction(afterPass, {
-          type: 'MOVE_PIECE',
-          from: reply.from,
-          to: reply.to,
-          promotion: reply.isPromotion ? 'queen' : undefined,
-        });
-        const replyScore = evaluateBoard(afterReply, color);
-        if (replyScore < worstReply) {
-          worstReply = replyScore;
-        }
-      }
-      score = score * 0.45 + worstReply * 0.55;
+    // Immediate mate or blood victory short-circuits search instantly
+    if (afterMove.winner === color) {
+      return move;
     }
 
-    scored.push({ move, score });
+    candidates.push({ move, afterMove, score });
   }
 
-  if (scored.length === 0) return moves[0];
-  scored.sort((a, b) => b.score - a.score);
+  if (candidates.length === 0) return moves[0];
+  candidates.sort((a, b) => b.score - a.score);
 
-  if (difficulty === 'apprentice' && scored.length > 2) {
-    const idx = (state.seq + state.roundNumber) % Math.min(3, scored.length);
-    return scored[idx].move;
+  if (difficulty === 'apprentice' && candidates.length > 2) {
+    const idx = (state.seq + state.roundNumber) % Math.min(3, candidates.length);
+    return candidates[idx].move;
   }
 
-  return scored[0].move;
+  // Grandmaster performs 1-ply opponent tactical reply check ONLY on top 8 candidates (~5x faster!)
+  if (difficulty === 'grandmaster') {
+    const topK = candidates.slice(0, 8);
+    const oppColor = oppositeColor(color);
+    let bestMove = topK[0].move;
+    let bestScore = -Infinity;
+
+    for (const cand of topK) {
+      let finalScore = cand.score;
+      if (cand.afterMove.status !== 'checkmate' && cand.afterMove.status !== 'blood_victory') {
+        const afterPass = dispatchGameAction(cand.afterMove, { type: 'PASS_TURN' });
+        const oppMoves = getAllLegalMovesForColor(afterPass, oppColor);
+        let worstReply = cand.score;
+        const tacticalReplies = oppMoves
+          .filter((m) => m.kind === 'classic_capture' || m.kind === 'enchanted_capture')
+          .slice(0, 10);
+        for (const reply of tacticalReplies) {
+          const afterReply = dispatchGameAction(afterPass, {
+            type: 'MOVE_PIECE',
+            from: reply.from,
+            to: reply.to,
+            promotion: reply.isPromotion ? 'queen' : undefined,
+          });
+          const replyScore = evaluateBoard(afterReply, color);
+          if (replyScore < worstReply) {
+            worstReply = replyScore;
+          }
+        }
+        finalScore = cand.score * 0.45 + worstReply * 0.55;
+      }
+      if (finalScore > bestScore) {
+        bestScore = finalScore;
+        bestMove = cand.move;
+      }
+    }
+    return bestMove;
+  }
+
+  return candidates[0].move;
 }
 
 /**

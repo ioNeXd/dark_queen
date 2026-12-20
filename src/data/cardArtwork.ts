@@ -16,17 +16,17 @@ export interface CardArtPlate {
   filter?: string;
 }
 
-const ART_MOVEMENT = './src/assets/images/card_art_movement_1797543039974.jpg';
-const ART_RESURRECTION = './src/assets/images/card_art_resurrection_1797543041973.jpg';
-const ART_DEFENSE = './src/assets/images/card_art_defense_1797543043769.jpg';
-const ART_ATTACK = './src/assets/images/card_art_attack_1797543044193.jpg';
-const ART_CONTROL = './src/assets/images/card_art_control_1797543045180.jpg';
-const ART_SUPREME = './src/assets/images/card_art_supreme_1797543044171.jpg';
-const ART_QUEEN = './src/assets/images/title_dark_queen_1797541100087.jpg';
-const ART_ORACLE = './src/assets/images/opponent_oracle_1797541101980.jpg';
-const ART_WIDOW = './src/assets/images/opponent_widow_1797541102892.jpg';
-const ART_INQUISITOR = './src/assets/images/opponent_inquisitor_1797541102459.jpg';
-const ART_SCRIBE = './src/assets/images/opponent_scribe_1797541103195.jpg';
+const ART_MOVEMENT = './src/assets/images/card_art_movement_1797543039974.webp';
+const ART_RESURRECTION = './src/assets/images/card_art_resurrection_1797543041973.webp';
+const ART_DEFENSE = './src/assets/images/card_art_defense_1797543043769.webp';
+const ART_ATTACK = './src/assets/images/card_art_attack_1797543044193.webp';
+const ART_CONTROL = './src/assets/images/card_art_control_1797543045180.webp';
+const ART_SUPREME = './src/assets/images/card_art_supreme_1797543044171.webp';
+const ART_QUEEN = './src/assets/images/title_dark_queen_1797541100087.webp';
+const ART_ORACLE = './src/assets/images/opponent_oracle_1797541101980.webp';
+const ART_WIDOW = './src/assets/images/opponent_widow_1797541102892.webp';
+const ART_INQUISITOR = './src/assets/images/opponent_inquisitor_1797541102459.webp';
+const ART_SCRIBE = './src/assets/images/opponent_scribe_1797541103195.webp';
 
 const MOTIF_PLATES: Partial<Record<CardDefinition['artwork'], CardArtPlate>> = {
   // Movement family

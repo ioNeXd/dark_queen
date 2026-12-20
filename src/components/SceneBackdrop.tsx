@@ -6,7 +6,6 @@
 
 import React from 'react';
 import { SCENE_REGISTRY } from '../data/scenes';
-import { pickText } from '../i18n';
 import type { ActiveSceneState, Locale } from '../game/types';
 
 interface SceneBackdropProps {
@@ -26,16 +25,15 @@ const PARTICLE_SEEDS = [
   { left: '94%', delay: '1.5s', dur: '6.6s', size: 4 },
 ];
 
-export const SceneBackdrop: React.FC<SceneBackdropProps> = ({
+export const SceneBackdrop: React.FC<SceneBackdropProps> = React.memo(({
   activeScene,
-  locale,
   isBloodDecree,
 }) => {
   const scene = SCENE_REGISTRY[activeScene.sceneId] ?? SCENE_REGISTRY.candle_hall;
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none overflow-hidden transition-all duration-700 z-0"
+      className="fixed inset-0 pointer-events-none overflow-hidden transition-all duration-700 z-0 dq-contain-strict"
       style={{ background: scene.bgGradient }}
       aria-hidden="true"
     >
@@ -125,15 +123,7 @@ export const SceneBackdrop: React.FC<SceneBackdropProps> = ({
           />
         ))}
       </div>
-
-      {/* Subtle corner engraving label for active Supreme Scene */}
-      {activeScene.sceneId !== 'candle_hall' && (
-        <div className="hidden lg:flex fixed bottom-3 right-4 items-center gap-2 px-3 py-1.5 border border-[#D4AF37]/40 bg-[#08080A]/85 text-[#E8C96B] text-xs font-display tracking-widest uppercase">
-          <span>★</span>
-          <span>{pickText(scene.name, locale)}</span>
-          <span className="font-mono text-[#B8B2A6]">({activeScene.turnsRemaining}t)</span>
-        </div>
-      )}
     </div>
   );
-};
+});
+SceneBackdrop.displayName = 'SceneBackdrop';

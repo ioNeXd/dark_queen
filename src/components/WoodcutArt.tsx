@@ -10,7 +10,7 @@
 import React from 'react';
 import type { CardArtworkMotif, Piece, PieceType, PlayerColor } from '../game/types';
 
-export const WoodcutSvgDefs: React.FC = () => (
+export const WoodcutSvgDefs: React.FC = React.memo(() => (
   <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
     <defs>
       <pattern id="dq-hatch-dark" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
@@ -24,9 +24,10 @@ export const WoodcutSvgDefs: React.FC = () => (
       </pattern>
     </defs>
   </svg>
-);
+));
+WoodcutSvgDefs.displayName = 'WoodcutSvgDefs';
 
-export const DarkQueenCrownLogo: React.FC<{ className?: string }> = ({ className = 'w-12 h-12' }) => (
+export const DarkQueenCrownLogo: React.FC<{ className?: string }> = React.memo(({ className = 'w-12 h-12' }) => (
   <svg viewBox="0 0 80 80" fill="none" className={className} aria-hidden="true">
     {/* Halo moon */}
     <circle cx="40" cy="40" r="34" stroke="#D4AF37" strokeWidth="1" strokeDasharray="3 3" opacity="0.55" />
@@ -51,7 +52,8 @@ export const DarkQueenCrownLogo: React.FC<{ className?: string }> = ({ className
     <circle cx="12" cy="25" r="2.3" fill="#F4EFE6" />
     <circle cx="68" cy="25" r="2.3" fill="#F4EFE6" />
   </svg>
-);
+));
+DarkQueenCrownLogo.displayName = 'DarkQueenCrownLogo';
 
 interface PieceSvgProps {
   type: PieceType;
@@ -60,7 +62,7 @@ interface PieceSvgProps {
   className?: string;
 }
 
-export const WoodcutChessPiece: React.FC<PieceSvgProps> = ({
+export const WoodcutChessPiece: React.FC<PieceSvgProps> = React.memo(({
   type,
   color,
   piece,
@@ -254,9 +256,10 @@ export const WoodcutChessPiece: React.FC<PieceSvgProps> = ({
       )}
     </svg>
   );
-};
+});
+WoodcutChessPiece.displayName = 'WoodcutChessPiece';
 
-export const CardMotifIllustration: React.FC<{ motif: CardArtworkMotif; className?: string }> = ({
+export const CardMotifIllustration: React.FC<{ motif: CardArtworkMotif; className?: string }> = React.memo(({
   motif,
   className = 'w-full h-full',
 }) => {
@@ -423,9 +426,10 @@ export const CardMotifIllustration: React.FC<{ motif: CardArtworkMotif; classNam
       {renderMotif()}
     </svg>
   );
-};
+});
+CardMotifIllustration.displayName = 'CardMotifIllustration';
 
-export const DeckStackIcon: React.FC<{ className?: string }> = ({ className = 'w-12 h-14' }) => (
+export const DeckStackIcon: React.FC<{ className?: string }> = React.memo(({ className = 'w-12 h-14' }) => (
   <svg viewBox="0 0 64 76" fill="none" className={className} aria-hidden="true">
     {/* Bottom deck card */}
     <rect x="6" y="12" width="42" height="58" rx="4" fill="#121118" stroke="#6E5D36" strokeWidth="1.6" />
@@ -438,5 +442,6 @@ export const DeckStackIcon: React.FC<{ className?: string }> = ({ className = 'w
     <circle cx="37" cy="33" r="4" fill="#D4AF37" />
     <circle cx="37" cy="33" r="1.8" fill="#121118" />
   </svg>
-);
+));
+DeckStackIcon.displayName = 'DeckStackIcon';
 

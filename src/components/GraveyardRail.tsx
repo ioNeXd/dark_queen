@@ -37,7 +37,7 @@ function countPieces(list: PieceType[]): Record<PieceType, number> {
   return counts;
 }
 
-export const GraveyardRail: React.FC<GraveyardRailProps> = ({
+export const GraveyardRail: React.FC<GraveyardRailProps> = React.memo(({
   state,
   perspectiveColor,
   opponentColor,
@@ -154,7 +154,7 @@ export const GraveyardRail: React.FC<GraveyardRailProps> = ({
       data-testid="graveyard-panel"
       className={[
         'flex flex-col bg-gradient-to-b from-[#131219]/95 to-[#0B0A0F]/95 border border-[#D4AF37]/40 rounded-[5px] shadow-[0_14px_38px_rgba(0,0,0,0.72)] overflow-hidden select-none',
-        compactDrawer ? 'w-full' : 'w-[224px] xl:w-[244px]',
+        compactDrawer ? 'w-full' : 'w-full max-h-[min(420px,calc(100dvh-336px))] overflow-y-auto',
       ].join(' ')}
     >
       {/* Header */}
@@ -174,4 +174,5 @@ export const GraveyardRail: React.FC<GraveyardRailProps> = ({
       {renderHalf(perspectiveColor, myCounts, myGraveyard.length, myFallenLabel, true)}
     </aside>
   );
-};
+});
+GraveyardRail.displayName = 'GraveyardRail';

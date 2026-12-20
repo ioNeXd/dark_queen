@@ -247,8 +247,9 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
         </button>
       </header>
 
-      {/* Center Waiting Room Stage */}
-      <div className="relative z-20 flex-1 flex flex-col items-center justify-center px-4 py-3 gap-4 max-w-[820px] w-full mx-auto">
+      {/* Center Waiting Room Stage (internally scrollable on mobile/tablet so Ready CTA never clips) */}
+      <div className="relative z-20 flex-1 overflow-y-auto w-full px-3.5 sm:px-4 py-3 sm:py-4">
+        <div className="min-h-full flex flex-col items-center justify-center gap-3.5 sm:gap-4 max-w-[820px] w-full mx-auto animate-modal-in">
         {/* Room Code & Share Strip */}
         <section className="w-full p-4 bg-gradient-to-b from-[#15131B]/95 to-[#0C0B10]/95 border border-[#D4AF37]/55 rounded-[5px] shadow-[0_18px_48px_rgba(0,0,0,0.8)]">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -623,6 +624,7 @@ export const WaitingRoom: React.FC<WaitingRoomProps> = ({
           roomCode={lobby.roomCode}
           p2pStatus={p2pStatus}
         />
+        </div>
       </div>
 
       {/* Footer note */}

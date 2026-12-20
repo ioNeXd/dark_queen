@@ -16,7 +16,8 @@
  *   transports never reset, overwrite, or duplicate messages.
  */
 
-import Peer, { type DataConnection } from 'peerjs';
+import type Peer from 'peerjs';
+import type { DataConnection } from 'peerjs';
 import type { GameAction } from '../game/types';
 import {
   generateRoomCode,
@@ -28,6 +29,14 @@ import {
 } from './lobbyProtocol';
 import { MqttWsRelay } from './mqttRelay';
 import { describeP2PFailure, p2pDiagnostics } from './p2pDiagnostics';
+
+let peerCtorPromise: Promise<typeof Peer> | null = null;
+function loadPeerCtor(): Promise<typeof Peer> {
+  if (!peerCtorPromise) {
+    peerCtorPromise = import('peerjs').then((mod) => mod.default);
+  }
+  return peerCtorPromise;
+}
 
 export {
   generateRoomCode,
@@ -508,156 +517,176 @@ export class P2PRoomManager {
       return this.roomCode;
     }
 
-    const peerId = `${PEER_PREFIX}${this.roomCode}`;
-    const peer = new Peer(peerId, PEER_OPTIONS);
-    this.peer = peer;
+    const expectedRoom = this.roomCode;
+    const peerId = `${PEER_PREFIX}${expectedRoom}`;
 
-    peer.on('open', () => {
-      if (this.peer !== peer || this.intentionallyClosed) return;
-      p2pDiagnostics.log(
-        'ok',
-        'peer',
-        'HOST_READY',
-        `Sala ${this.roomCode} registrada na rede PeerJS! Aguardando Desafiante.`,
-        `Room ${this.roomCode} registered on PeerJS network! Waiting for Challenger.`,
-        `peerId=${peerId}`,
-      );
-      markHostWaiting();
-    });
+    void loadPeerCtor()
+      .then((PeerCtor) => {
+        if (this.intentionallyClosed || this.roomCode !== expectedRoom) return;
+        const peer = new PeerCtor(peerId, PEER_OPTIONS);
+        this.peer = peer;
 
-    peer.on('connection', (connection) => {
-      if (this.peer !== peer || this.intentionallyClosed) return;
-      // If same-browser local bridge or Cloud Relay already connected this room, do not disrupt it
-      if (this.activeTransport === 'local' || this.activeTransport === 'relay') {
-        p2pDiagnostics.log(
-          'info',
-          'transport',
-          'WEBRTC_IGNORED_OTHER_ACTIVE',
-          `Conexão WebRTC secundária ignorada (transporte ${this.activeTransport} já ativo).`,
-          `Secondary WebRTC connection ignored (${this.activeTransport} transport already active).`,
-        );
-        try {
-          connection.close();
-        } catch {
-          /* noop */
-        }
-        return;
-      }
-      if (this.conn) {
-        const iceState = (
-          this.conn as unknown as { peerConnection?: RTCPeerConnection }
-        ).peerConnection?.iceConnectionState;
-        const isAlive =
-          this.conn.open &&
-          iceState !== 'disconnected' &&
-          iceState !== 'failed' &&
-          iceState !== 'closed';
-        if (isAlive) {
+        peer.on('open', () => {
+          if (this.peer !== peer || this.intentionallyClosed) return;
+          p2pDiagnostics.log(
+            'ok',
+            'peer',
+            'HOST_READY',
+            `Sala ${this.roomCode} registrada na rede PeerJS! Aguardando Desafiante.`,
+            `Room ${this.roomCode} registered on PeerJS network! Waiting for Challenger.`,
+            `peerId=${peerId}`,
+          );
+          markHostWaiting();
+        });
+
+        peer.on('connection', (connection) => {
+          if (this.peer !== peer || this.intentionallyClosed) return;
+          // If same-browser local bridge or Cloud Relay already connected this room, do not disrupt it
+          if (this.activeTransport === 'local' || this.activeTransport === 'relay') {
+            p2pDiagnostics.log(
+              'info',
+              'transport',
+              'WEBRTC_IGNORED_OTHER_ACTIVE',
+              `Conexão WebRTC secundária ignorada (transporte ${this.activeTransport} já ativo).`,
+              `Secondary WebRTC connection ignored (${this.activeTransport} transport already active).`,
+            );
+            try {
+              connection.close();
+            } catch {
+              /* noop */
+            }
+            return;
+          }
+          if (this.conn) {
+            const iceState = (
+              this.conn as unknown as { peerConnection?: RTCPeerConnection }
+            ).peerConnection?.iceConnectionState;
+            const isAlive =
+              this.conn.open &&
+              iceState !== 'disconnected' &&
+              iceState !== 'failed' &&
+              iceState !== 'closed';
+            if (isAlive) {
+              p2pDiagnostics.log(
+                'warn',
+                'peer',
+                'SECOND_GUEST_REJECTED',
+                'Segunda conexão de desafiante recusada — já existe um jogador conectado na sala.',
+                'Second challenger connection rejected — a player is already connected to this room.',
+              );
+              try {
+                connection.close();
+              } catch {
+                /* noop */
+              }
+              return;
+            }
+            p2pDiagnostics.log(
+              'warn',
+              'transport',
+              'ZOMBIE_CONN_CLEANED',
+              'Conexão anterior inativa removida para permitir reconexão do Desafiante.',
+              'Stale previous connection cleaned up to allow Challenger reconnect.',
+              `prevIce=${iceState ?? 'unknown'}`,
+            );
+            try {
+              this.conn.close();
+            } catch {
+              /* noop */
+            }
+            this.conn = null;
+          }
+          p2pDiagnostics.log(
+            'info',
+            'peer',
+            'INCOMING_CHALLENGER',
+            'Desafiante iniciou conexão WebRTC com a sala.',
+            'Challenger initiated WebRTC connection to room.',
+            `remotePeer=${connection.peer}`,
+          );
+          this.attachConnection(connection);
+        });
+
+        peer.on('error', (err) => {
+          if (this.peer !== peer || this.intentionallyClosed) return;
+          if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
+          const errType = (err as { type?: string })?.type;
+          if (errType === 'unavailable-id' && attempt < 3) {
+            p2pDiagnostics.log(
+              'warn',
+              'peer',
+              'HOST_ID_COLLISION',
+              `Código ${this.roomCode} já estava em uso — gerando novo código automaticamente.`,
+              `Code ${this.roomCode} already in use — generating a fresh room code.`,
+              `attempt=${attempt + 1}`,
+            );
+            this.hostRoom(callbacks, undefined, attempt + 1);
+            return;
+          }
+          const code = errType || err?.message || 'Peer error';
+          // If Cloud WSS Relay is active/ready, keep the room open without failing!
+          if (this.relay) {
+            p2pDiagnostics.log(
+              'warn',
+              'peer',
+              'PEERJS_FALLBACK_RELAY',
+              `Sinalização PeerJS falhou (${code}) — mantendo sala aberta via Cloud WSS Relay.`,
+              `PeerJS signaling failed (${code}) — keeping room open via Cloud WSS Relay.`,
+            );
+            if (this.relay.ready) {
+              markHostWaiting();
+            }
+            return;
+          }
+          p2pDiagnostics.log(
+            'error',
+            'peer',
+            code,
+            describeP2PFailure(code, 'pt-BR'),
+            describeP2PFailure(code, 'en'),
+            err?.message,
+          );
+          callbacks.onStatus('error', code);
+        });
+
+        peer.on('disconnected', () => {
+          if (this.peer !== peer || this.intentionallyClosed || peer.destroyed) return;
+          if (this.activeTransport !== 'none') return;
+          if (this.reconnectTimeout !== null) return;
           p2pDiagnostics.log(
             'warn',
             'peer',
-            'SECOND_GUEST_REJECTED',
-            'Segunda conexão de desafiante recusada — já existe um jogador conectado na sala.',
-            'Second challenger connection rejected — a player is already connected to this room.',
+            'SIGNALING_DISCONNECTED',
+            'Sinalização PeerJS desconectou — tentando reconectar em 1,5s (Cloud WSS Relay segue ativo)...',
+            'PeerJS signaling disconnected — reconnecting in 1.5s (Cloud WSS Relay remains active)...',
           );
-          try {
-            connection.close();
-          } catch {
-            /* noop */
-          }
-          return;
-        }
-        p2pDiagnostics.log(
-          'warn',
-          'transport',
-          'ZOMBIE_CONN_CLEANED',
-          'Conexão anterior inativa removida para permitir reconexão do Desafiante.',
-          'Stale previous connection cleaned up to allow Challenger reconnect.',
-          `prevIce=${iceState ?? 'unknown'}`,
-        );
-        try {
-          this.conn.close();
-        } catch {
-          /* noop */
-        }
-        this.conn = null;
-      }
-      p2pDiagnostics.log(
-        'info',
-        'peer',
-        'INCOMING_CHALLENGER',
-        'Desafiante iniciou conexão WebRTC com a sala.',
-        'Challenger initiated WebRTC connection to room.',
-        `remotePeer=${connection.peer}`,
-      );
-      this.attachConnection(connection);
-    });
-
-    peer.on('error', (err) => {
-      if (this.peer !== peer || this.intentionallyClosed) return;
-      if (this.activeTransport === 'local' || this.activeTransport === 'relay') return;
-      const errType = (err as { type?: string })?.type;
-      if (errType === 'unavailable-id' && attempt < 3) {
+          this.reconnectTimeout = window.setTimeout(() => {
+            this.reconnectTimeout = null;
+            if (this.peer !== peer || this.intentionallyClosed || peer.destroyed) return;
+            try {
+              peer.reconnect();
+            } catch {
+              if (!this.relay?.ready) {
+                callbacks.onStatus('closed');
+              }
+            }
+          }, 1500);
+        });
+      })
+      .catch((err) => {
+        if (this.intentionallyClosed || this.roomCode !== expectedRoom) return;
         p2pDiagnostics.log(
           'warn',
           'peer',
-          'HOST_ID_COLLISION',
-          `Código ${this.roomCode} já estava em uso — gerando novo código automaticamente.`,
-          `Code ${this.roomCode} already in use — generating a fresh room code.`,
-          `attempt=${attempt + 1}`,
+          'PEERJS_IMPORT_FAILED',
+          'Falha ao carregar módulo WebRTC — sala permanece operando via Cloud WSS Relay.',
+          'Failed to load WebRTC module — room continues via Cloud WSS Relay.',
+          err instanceof Error ? err.message : String(err),
         );
-        this.hostRoom(callbacks, undefined, attempt + 1);
-        return;
-      }
-      const code = errType || err?.message || 'Peer error';
-      // If Cloud WSS Relay is active/ready, keep the room open without failing!
-      if (this.relay) {
-        p2pDiagnostics.log(
-          'warn',
-          'peer',
-          'PEERJS_FALLBACK_RELAY',
-          `Sinalização PeerJS falhou (${code}) — mantendo sala aberta via Cloud WSS Relay.`,
-          `PeerJS signaling failed (${code}) — keeping room open via Cloud WSS Relay.`,
-        );
-        if (this.relay.ready) {
+        if (this.relay?.ready) {
           markHostWaiting();
         }
-        return;
-      }
-      p2pDiagnostics.log(
-        'error',
-        'peer',
-        code,
-        describeP2PFailure(code, 'pt-BR'),
-        describeP2PFailure(code, 'en'),
-        err?.message,
-      );
-      callbacks.onStatus('error', code);
-    });
-
-    peer.on('disconnected', () => {
-      if (this.peer !== peer || this.intentionallyClosed || peer.destroyed) return;
-      if (this.activeTransport !== 'none') return;
-      if (this.reconnectTimeout !== null) return;
-      p2pDiagnostics.log(
-        'warn',
-        'peer',
-        'SIGNALING_DISCONNECTED',
-        'Sinalização PeerJS desconectou — tentando reconectar em 1,5s (Cloud WSS Relay segue ativo)...',
-        'PeerJS signaling disconnected — reconnecting in 1.5s (Cloud WSS Relay remains active)...',
-      );
-      this.reconnectTimeout = window.setTimeout(() => {
-        this.reconnectTimeout = null;
-        if (this.peer !== peer || this.intentionallyClosed || peer.destroyed) return;
-        try {
-          peer.reconnect();
-        } catch {
-          if (!this.relay?.ready) {
-            callbacks.onStatus('closed');
-          }
-        }
-      }, 1500);
-    });
+      });
 
     return this.roomCode;
   }
@@ -829,64 +858,81 @@ export class P2PRoomManager {
       activateRelayFallback('WebRTC > 4.5s');
     }, WEBRTC_GRACE_BEFORE_RELAY_MS);
 
-    const peer = new Peer(PEER_OPTIONS);
-    this.peer = peer;
+    const expectedRoom = this.roomCode;
+    void loadPeerCtor()
+      .then((PeerCtor) => {
+        if (
+          this.intentionallyClosed ||
+          this.roomCode !== expectedRoom ||
+          this.activeTransport === 'local' ||
+          this.activeTransport === 'relay' ||
+          this.handshakeAcked
+        ) {
+          return;
+        }
+        const peer = new PeerCtor(PEER_OPTIONS);
+        this.peer = peer;
 
-    peer.on('open', (myId) => {
-      if (
-        this.peer !== peer ||
-        this.activeTransport === 'local' ||
-        this.activeTransport === 'relay' ||
-        this.handshakeAcked ||
-        this.intentionallyClosed
-      ) {
-        return;
-      }
-      const targetId = `${PEER_PREFIX}${this.roomCode}`;
-      p2pDiagnostics.log(
-        'info',
-        'peer',
-        'GUEST_DIALING_HOST',
-        `Conectado ao servidor PeerJS. Discando para o Anfitrião (${this.roomCode})...`,
-        `Connected to PeerJS server. Dialing Host (${this.roomCode})...`,
-        `myId=${myId} target=${targetId}`,
-      );
-      const connection = peer.connect(targetId, { reliable: true, serialization: 'json' });
-      this.attachConnection(
-        connection,
-        () => {
-          // Real WebRTC succeeded before BroadcastChannel/Relay — close secondary transports
-          this.closeLocalChannel();
-          this.closeRelay();
-          postHello();
-        },
-        (iceReason) => {
-          activateRelayFallback(iceReason);
-        },
-      );
-    });
+        peer.on('open', (myId) => {
+          if (
+            this.peer !== peer ||
+            this.activeTransport === 'local' ||
+            this.activeTransport === 'relay' ||
+            this.handshakeAcked ||
+            this.intentionallyClosed
+          ) {
+            return;
+          }
+          const targetId = `${PEER_PREFIX}${this.roomCode}`;
+          p2pDiagnostics.log(
+            'info',
+            'peer',
+            'GUEST_DIALING_HOST',
+            `Conectado ao servidor PeerJS. Discando para o Anfitrião (${this.roomCode})...`,
+            `Connected to PeerJS server. Dialing Host (${this.roomCode})...`,
+            `myId=${myId} target=${targetId}`,
+          );
+          const connection = peer.connect(targetId, { reliable: true, serialization: 'json' });
+          this.attachConnection(
+            connection,
+            () => {
+              // Real WebRTC succeeded before BroadcastChannel/Relay — close secondary transports
+              this.closeLocalChannel();
+              this.closeRelay();
+              postHello();
+            },
+            (iceReason) => {
+              activateRelayFallback(iceReason);
+            },
+          );
+        });
 
-    peer.on('error', (err) => {
-      if (
-        this.peer !== peer ||
-        this.activeTransport === 'local' ||
-        this.activeTransport === 'relay' ||
-        this.handshakeAcked ||
-        this.intentionallyClosed
-      ) {
-        return;
-      }
-      const errType = (err as { type?: string })?.type || err?.message || 'Peer error';
-      // Trigger Cloud WSS Relay immediately instead of aborting on PeerJS/NAT errors
-      p2pDiagnostics.log(
-        'warn',
-        'peer',
-        `PEERJS_${errType.toUpperCase()}`,
-        `PeerJS retornou "${errType}" — tentando conectar via Cloud WSS Relay...`,
-        `PeerJS returned "${errType}" — falling back to Cloud WSS Relay...`,
-      );
-      activateRelayFallback(`PeerJS ${errType}`);
-    });
+        peer.on('error', (err) => {
+          if (
+            this.peer !== peer ||
+            this.activeTransport === 'local' ||
+            this.activeTransport === 'relay' ||
+            this.handshakeAcked ||
+            this.intentionallyClosed
+          ) {
+            return;
+          }
+          const errType = (err as { type?: string })?.type || err?.message || 'Peer error';
+          // Trigger Cloud WSS Relay immediately instead of aborting on PeerJS/NAT errors
+          p2pDiagnostics.log(
+            'warn',
+            'peer',
+            `PEERJS_${errType.toUpperCase()}`,
+            `PeerJS retornou "${errType}" — tentando conectar via Cloud WSS Relay...`,
+            `PeerJS returned "${errType}" — falling back to Cloud WSS Relay...`,
+          );
+          activateRelayFallback(`PeerJS ${errType}`);
+        });
+      })
+      .catch(() => {
+        if (this.intentionallyClosed || this.roomCode !== expectedRoom) return;
+        activateRelayFallback('PeerJS dynamic import failed');
+      });
   }
 
   private attachConnection(

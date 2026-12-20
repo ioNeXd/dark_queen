@@ -141,6 +141,35 @@ class DarkQueenSoundEngine {
       this.compressor.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
+      // Shared Cathedral Chamber Echo Send Bus (allocated ONCE — rich gothic acoustic tail at ~0 CPU)
+      const echoInput = this.ctx.createGain();
+      const echoDelay = this.ctx.createDelay(0.5);
+      echoDelay.delayTime.setValueAtTime(0.185, this.ctx.currentTime);
+      const echoDamping = this.ctx.createBiquadFilter();
+      echoDamping.type = 'lowpass';
+      echoDamping.frequency.setValueAtTime(1850, this.ctx.currentTime);
+      const echoFeedback = this.ctx.createGain();
+      echoFeedback.gain.setValueAtTime(0.28, this.ctx.currentTime);
+      const echoReturn = this.ctx.createGain();
+      echoReturn.gain.setValueAtTime(0.22, this.ctx.currentTime);
+
+      echoInput.connect(echoDelay);
+      echoDelay.connect(echoDamping);
+      echoDamping.connect(echoFeedback);
+      echoFeedback.connect(echoDelay);
+      echoDamping.connect(echoReturn);
+      echoReturn.connect(this.compressor);
+
+      const musicEchoSend = this.ctx.createGain();
+      musicEchoSend.gain.setValueAtTime(0.18, this.ctx.currentTime);
+      this.musicGain.connect(musicEchoSend);
+      musicEchoSend.connect(echoInput);
+
+      const cardEchoSend = this.ctx.createGain();
+      cardEchoSend.gain.setValueAtTime(0.26, this.ctx.currentTime);
+      this.cardGain.connect(cardEchoSend);
+      cardEchoSend.connect(echoInput);
+
       // Shared guitar distortion buses (allocated ONCE — prevents per-note CPU spikes!)
       const curve = makeDistortionCurve(55);
       this.guitarMusicBus = this.createGuitarBus(this.ctx, this.musicGain, curve);
@@ -615,9 +644,12 @@ class DarkQueenSoundEngine {
         break;
       }
       case 'turn_notify': {
-        this.playHarpsichordNote(ctx, bus, 440, now, 0.32, 0.22);
-        this.playHarpsichordNote(ctx, bus, 587.33, now + 0.08, 0.42, 0.24);
-        this.playCathedralBell(ctx, bus, 293.66, now + 0.04, 0.75, 0.18);
+        // Crisp, unmistakable 3-note ascending gothic chime + resonant bell (~50% tighter duration)
+        this.playCathedralBell(ctx, bus, 587.33, now, 0.36, 0.44);
+        this.playHarpsichordNote(ctx, bus, 587.33, now, 0.14, 0.42);
+        this.playHarpsichordNote(ctx, bus, 739.99, now + 0.05, 0.18, 0.46);
+        this.playCathedralBell(ctx, bus, 880, now + 0.09, 0.52, 0.5);
+        this.playHarpsichordNote(ctx, bus, 1174.66, now + 0.1, 0.26, 0.34);
         break;
       }
       case 'timer_tick': {
@@ -716,6 +748,56 @@ class DarkQueenSoundEngine {
         break;
       }
     }
+  }
+
+  /** Tactile carved-brass micro-click for menus and toggles */
+  public playUiClick(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.boardGain || this.settings.muted) return;
+    const now = ctx.currentTime + 0.004;
+    this.playHarpsichordNote(ctx, this.boardGain, 880, now, 0.045, 0.085);
+    this.playNoiseBurst(ctx, this.boardGain, now, 0.024, 'bandpass', 2600, 0.06);
+  }
+
+  /** Light bone-on-stone pickup tap when selecting a chess piece */
+  public playPieceSelect(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.boardGain || this.settings.muted) return;
+    const now = ctx.currentTime + 0.004;
+    this.playKick(ctx, this.boardGain, now, 0.14, 170);
+    this.playNoiseBurst(ctx, this.boardGain, now, 0.035, 'bandpass', 1900, 0.09);
+  }
+
+  /** Parchment & gold chime flick when selecting a Tarot card from hand */
+  public playCardSelect(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.cardGain || this.settings.muted) return;
+    const now = ctx.currentTime + 0.004;
+    this.playNoiseBurst(ctx, this.cardGain, now, 0.055, 'highpass', 3600, 0.1);
+    this.playHarpsichordNote(ctx, this.cardGain, 587.33, now + 0.01, 0.09, 0.14);
+  }
+
+  /** Regal D-minor -> D-major baroque fanfare when winning a match */
+  public playVictoryFanfare(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.cardGain || this.settings.muted) return;
+    const now = ctx.currentTime + 0.02;
+    const arpeggio = [293.66, 369.99, 440, 587.33, 739.99];
+    arpeggio.forEach((freq, idx) => {
+      this.playHarpsichordNote(ctx, this.cardGain!, freq, now + idx * 0.085, 0.45, 0.24);
+    });
+    this.playOrganChord(ctx, this.cardGain, [146.83, 293.66, 369.99, 440], now + 0.16, 1.4, 0.24);
+    this.playCathedralBell(ctx, this.cardGain, 587.33, now + 0.34, 1.5, 0.34);
+  }
+
+  /** Solemn low cathedral toll + dark minor cadence on defeat */
+  public playDefeatToll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.cardGain || this.settings.muted) return;
+    const now = ctx.currentTime + 0.02;
+    this.playCathedralBell(ctx, this.cardGain, 146.83, now, 1.9, 0.36);
+    this.playOrganChord(ctx, this.cardGain, [146.83, 174.61, 220, 261.63], now + 0.12, 1.5, 0.22);
+    this.playCathedralBell(ctx, this.cardGain, 110.0, now + 0.45, 1.8, 0.28);
   }
 
   private playCathedralBell(

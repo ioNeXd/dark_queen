@@ -5,30 +5,18 @@
  * 45°/90° Tabletop Chessboard, Animated 2D Opponent + Chest Badge, and Retractable Hand.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
-import { CardHistoryRail } from './components/CardHistoryRail';
-import { CardHoverInspector } from './components/CardHoverInspector';
-import { CatalogModal } from './components/CatalogModal';
-import { ChessBoard45, type ActiveVfxBurst } from './components/ChessBoard45';
-import { DeckViewerModal } from './components/DeckViewerModal';
-import { GlossaryModal } from './components/GlossaryModal';
-import { GraveyardRail } from './components/GraveyardRail';
+import type { ActiveVfxBurst } from './components/ChessBoard45';
+import { clearHoveredCardInfo, setHoveredCardInfo } from './components/hoverCardStore';
 import { MainMenu, type StartMatchConfig } from './components/MainMenu';
-import { OpponentStage, type OpponentMood } from './components/OpponentStage';
-import { PlayerHand, type TargetingStep } from './components/PlayerHand';
-import { SandboxDrawer } from './components/SandboxDrawer';
-import { SceneBackdrop } from './components/SceneBackdrop';
-import { SettingsModal } from './components/SettingsModal';
+import type { OpponentMood } from './components/OpponentStage';
+import type { TargetingStep } from './components/PlayerHand';
 import { TarotCardView } from './components/TarotCardView';
-import { TutorialModal } from './components/TutorialModal';
-import { WaitingRoom } from './components/WaitingRoom';
-import { P2PLogPanel } from './components/P2PLogPanel';
 import { WoodcutChessPiece, WoodcutSvgDefs } from './components/WoodcutArt';
 import { GAME_BALANCE, TURN_TIMER_SECONDS } from './config/balance';
 import { ALL_CARD_IDS, CARD_CATALOG, getCardById } from './data/cards';
 import { OPPONENT_CHARACTERS, SCENE_REGISTRY } from './data/scenes';
-import { chooseBotAction } from './game/ai';
 import {
   canPlayCard,
   createInitialGameState,
@@ -88,6 +76,67 @@ import {
 } from './net/p2p';
 import { p2pDiagnostics } from './net/p2pDiagnostics';
 
+// Lazy-loaded Tabletop Gameplay Stage (excluded from Title Screen boot critical path)
+const loadChessBoard45 = () =>
+  import('./components/ChessBoard45').then((m) => ({ default: m.ChessBoard45 }));
+const loadPlayerHand = () =>
+  import('./components/PlayerHand').then((m) => ({ default: m.PlayerHand }));
+const loadOpponentStage = () =>
+  import('./components/OpponentStage').then((m) => ({ default: m.OpponentStage }));
+const loadGraveyardRail = () =>
+  import('./components/GraveyardRail').then((m) => ({ default: m.GraveyardRail }));
+const loadCardHistoryRail = () =>
+  import('./components/CardHistoryRail').then((m) => ({ default: m.CardHistoryRail }));
+const loadCardHoverInspectorHost = () =>
+  import('./components/CardHoverInspector').then((m) => ({ default: m.CardHoverInspectorHost }));
+const loadSceneBackdrop = () =>
+  import('./components/SceneBackdrop').then((m) => ({ default: m.SceneBackdrop }));
+const loadTurnCountdownTimer = () =>
+  import('./components/TurnCountdownTimer').then((m) => ({ default: m.TurnCountdownTimer }));
+
+const ChessBoard45 = lazy(loadChessBoard45);
+const PlayerHand = lazy(loadPlayerHand);
+const OpponentStage = lazy(loadOpponentStage);
+const GraveyardRail = lazy(loadGraveyardRail);
+const CardHistoryRail = lazy(loadCardHistoryRail);
+const CardHoverInspectorHost = lazy(loadCardHoverInspectorHost);
+const SceneBackdrop = lazy(loadSceneBackdrop);
+const TurnCountdownTimer = lazy(loadTurnCountdownTimer);
+
+const CatalogModal = lazy(() =>
+  import('./components/CatalogModal').then((m) => ({ default: m.CatalogModal })),
+);
+const DeckViewerModal = lazy(() =>
+  import('./components/DeckViewerModal').then((m) => ({ default: m.DeckViewerModal })),
+);
+const GlossaryModal = lazy(() =>
+  import('./components/GlossaryModal').then((m) => ({ default: m.GlossaryModal })),
+);
+const SandboxDrawer = lazy(() =>
+  import('./components/SandboxDrawer').then((m) => ({ default: m.SandboxDrawer })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal })),
+);
+const TutorialModal = lazy(() =>
+  import('./components/TutorialModal').then((m) => ({ default: m.TutorialModal })),
+);
+const WaitingRoom = lazy(() =>
+  import('./components/WaitingRoom').then((m) => ({ default: m.WaitingRoom })),
+);
+const P2PLogPanel = lazy(() =>
+  import('./components/P2PLogPanel').then((m) => ({ default: m.P2PLogPanel })),
+);
+
+async function yieldToMain(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched && typeof sched.yield === 'function') {
+    await sched.yield();
+    return;
+  }
+  await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+}
+
 const PREFS_KEY = 'dark_queen_prefs_v1';
 const DECKS_KEY = 'dark_queen_custom_decks_v1';
 
@@ -135,13 +184,6 @@ function loadCustomDecks(): CustomDeck[] {
 function pickRandomCharacterId(excludeId?: string): string {
   const pool = OPPONENT_CHARACTERS.filter((c) => c.id !== excludeId);
   return pool[Math.floor(Math.random() * pool.length)].id;
-}
-
-function formatTimerMMSS(totalSeconds: number): string {
-  const clamped = Math.max(0, Math.floor(totalSeconds));
-  const mins = Math.floor(clamped / 60);
-  const secs = clamped % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 function formatUnplayableReason(reason: CardUnplayableReason, locale: Locale): string {
@@ -203,13 +245,6 @@ export function App() {
   const [sandboxFreeMove, setSandboxFreeMove] = useState(false);
   const [sandboxSelectedSquare, setSandboxSelectedSquare] = useState<Pos | null>(null);
 
-  // Full-Detail Card Hover Inspector State
-  const [hoveredCardInfo, setHoveredCardInfo] = useState<{
-    card: CardDefinition;
-    contextNote?: string;
-    unplayableReason?: string;
-  } | null>(null);
-
   // Tabletop interaction state
   const [selectedPos, setSelectedPos] = useState<Pos | null>(null);
   const [selectedCardIndex, setSelectedCardIndex] = useState<number | null>(null);
@@ -220,10 +255,33 @@ export function App() {
   const [bloodSacrificeReviveType, setBloodSacrificeReviveType] =
     useState<Exclude<PieceType, 'king'> | null>(null);
 
-  // Turn Countdown Timer (200s = 03:20) & Turn Notification Banner
-  const [turnSecondsLeft, setTurnSecondsLeft] = useState<number>(TURN_TIMER_SECONDS);
-  const [turnNotifyBanner, setTurnNotifyBanner] = useState<string | null>(null);
+  // Centered Board Turn Notification Crest & Ref-Managed Transient Visual Timers
+  const [turnNotifyBanner, setTurnNotifyBanner] = useState<{
+    key: string;
+    title: string;
+    subtitle: string;
+  } | null>(null);
   const lastTurnKeyRef = useRef<string>('');
+  const transientTimersRef = useRef<Record<string, number>>({});
+  const scheduleTransient = useCallback((key: string, fn: () => void, ms: number) => {
+    const prev = transientTimersRef.current[key];
+    if (prev !== undefined) {
+      window.clearTimeout(prev);
+    }
+    transientTimersRef.current[key] = window.setTimeout(() => {
+      delete transientTimersRef.current[key];
+      fn();
+    }, ms);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of Object.values(transientTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      transientTimersRef.current = {};
+    };
+  }, []);
 
   // Transient Visual Feedback State
   const [opponentMood, setOpponentMood] = useState<OpponentMood>('idle');
@@ -378,7 +436,6 @@ export function App() {
       setSandboxSelectedSquare(null);
       setOpponentLeftModalOpen(false);
       updateRematchState(createInitialRematchState());
-      setTurnSecondsLeft(TURN_TIMER_SECONDS);
       setGameState(initial);
       setScreen('playing');
       setShowPause(false);
@@ -414,7 +471,6 @@ export function App() {
     setSandboxSelectedSquare(null);
     setOpponentLeftModalOpen(false);
     updateRematchState(createInitialRematchState());
-    setTurnSecondsLeft(TURN_TIMER_SECONDS);
     setGameState(initial);
     setScreen('playing');
     setShowPause(false);
@@ -470,7 +526,6 @@ export function App() {
       setSandboxFreeMove(false);
       setOpponentLeftModalOpen(false);
       updateRematchState(createInitialRematchState());
-      setTurnSecondsLeft(TURN_TIMER_SECONDS);
       setGameState(initial);
       setScreen('playing');
       setShowPause(false);
@@ -1007,7 +1062,7 @@ export function App() {
           : 'ambient';
     soundEngine.setMusicMood(desiredMood);
 
-    // 2. Game over transition
+    // 2. Game over transition + Victory/Defeat cadence
     if (
       (gameState.status === 'checkmate' ||
         gameState.status === 'blood_victory' ||
@@ -1015,6 +1070,13 @@ export function App() {
       screen === 'playing'
     ) {
       setScreen('gameover');
+      if (gameState.winner) {
+        if (gameState.mode === 'local' || gameState.winner === perspectiveColor) {
+          soundEngine.playVictoryFanfare();
+        } else {
+          soundEngine.playDefeatToll();
+        }
+      }
     }
 
     // 3. Process newly added history events
@@ -1049,7 +1111,7 @@ export function App() {
       // Targeted VFX Burst & Impact Shake (NEVER leak enemy hidden Ritual square!)
       if (ev.vfxId && ev.targetPos && !isHiddenEnemyRitual) {
         setActiveVfx({ id: ev.id, vfxId: ev.vfxId, pos: ev.targetPos });
-        window.setTimeout(() => setActiveVfx(null), 700);
+        scheduleTransient('activeVfx', () => setActiveVfx(null), 700);
       }
       if (
         !isHiddenEnemyRitual &&
@@ -1060,19 +1122,19 @@ export function App() {
           ev.vfxId === 'iron_maiden')
       ) {
         setShakeBoard(true);
-        window.setTimeout(() => setShakeBoard(false), 360);
+        scheduleTransient('shakeBoard', () => setShakeBoard(false), 360);
       }
 
       // Opponent 2D Portrait Reactions
       if (ev.actor === opponentColor && ev.type === 'card') {
         setOpponentMood('casting');
-        window.setTimeout(() => setOpponentMood('idle'), 900);
+        scheduleTransient('opponentMood', () => setOpponentMood('idle'), 900);
       } else if (
         (ev.actor === perspectiveColor && (ev.bloodDamage ?? 0) > 0) ||
         (ev.type === 'omen_trigger' && ev.actor === perspectiveColor)
       ) {
         setOpponentMood('hurt');
-        window.setTimeout(() => setOpponentMood('idle'), 750);
+        scheduleTransient('opponentMood', () => setOpponentMood('idle'), 750);
       } else if (ev.type === 'check' && gameState.turn === opponentColor) {
         setOpponentMood('check');
       }
@@ -1084,7 +1146,7 @@ export function App() {
             isHiddenRitual: true,
             actorName: gameState.players[ev.actor].displayName,
           });
-          window.setTimeout(() => setCardRevealBanner(null), 2400);
+          scheduleTransient('cardReveal', () => setCardRevealBanner(null), 2400);
         } else {
           const card = getCardById(ev.cardId);
           if (card) {
@@ -1092,7 +1154,7 @@ export function App() {
               card,
               actorName: gameState.players[ev.actor].displayName,
             });
-            window.setTimeout(() => setCardRevealBanner(null), 2600);
+            scheduleTransient('cardReveal', () => setCardRevealBanner(null), 2600);
           }
         }
       }
@@ -1103,7 +1165,7 @@ export function App() {
           kind: ev.type === 'vigil_trigger' ? 'vigil' : 'omen',
           text: prefs.locale === 'pt-BR' ? ev.summaryPt : ev.summaryEn,
         });
-        window.setTimeout(() => setDelayedBanner(null), 3400);
+        scheduleTransient('delayedBanner', () => setDelayedBanner(null), 3400);
       }
 
       // Asymmetric Overdraw Candle Burn Handling
@@ -1112,75 +1174,84 @@ export function App() {
           const burned = getCardById(ev.cardId);
           if (burned) {
             setOwnerBurnCard(burned);
-            window.setTimeout(() => setOwnerBurnCard(null), 2100);
+            scheduleTransient('ownerBurn', () => setOwnerBurnCard(null), 2100);
           }
         } else {
           setOpponentBurnFlash(true);
-          window.setTimeout(() => setOpponentBurnFlash(false), 2100);
+          scheduleTransient('opponentBurn', () => setOpponentBurnFlash(false), 2100);
         }
       }
 
       // Era 2 Shift Banner (Round 4: O Decreto do Sangue)
       if (ev.type === 'era_shift') {
         setEraBannerVisible(true);
-        window.setTimeout(() => setEraBannerVisible(false), 3800);
+        scheduleTransient('eraBanner', () => setEraBannerVisible(false), 3800);
       }
     }
-  }, [gameState, screen, perspectiveColor, opponentColor, prefs.locale, t.hud.enemyBurnedCard]);
+  }, [
+    gameState,
+    screen,
+    perspectiveColor,
+    opponentColor,
+    prefs.locale,
+    t.hud.enemyBurnedCard,
+    scheduleTransient,
+  ]);
 
-  // Turn Notification (Visual + Audio) & Reset 200s Timer whenever active turn changes
+  // Turn Notification (Centered Board Crest + Perceptible Audio Fanfare — 0.8s)
   useEffect(() => {
     if (!gameState || screen !== 'playing' || gameState.winner) return;
-    const key = `${gameState.roundNumber}-${gameState.turn}`;
+    const key = `${gameState.turnIndex ?? gameState.roundNumber}-${gameState.roundNumber}-${gameState.turn}`;
     if (lastTurnKeyRef.current === key) return;
     lastTurnKeyRef.current = key;
-    setTurnSecondsLeft(TURN_TIMER_SECONDS);
 
     if (gameState.mode !== 'sandbox' && gameState.turn === perspectiveColor) {
       soundEngine.playSfx('turn_notify');
-      const bannerText =
-        prefs.locale === 'pt-BR'
-          ? `⚔ SEU TURNO · RODADA ${gameState.roundNumber}`
-          : `⚔ YOUR TURN · ROUND ${gameState.roundNumber}`;
-      setTurnNotifyBanner(bannerText);
-      const timer = window.setTimeout(() => setTurnNotifyBanner(null), 2200);
+      const activePlayerName = gameState.players[gameState.turn].displayName;
+      const eraShort =
+        gameState.era === 'blood_decree'
+          ? t.hud.eraBlood
+          : t.hud.eraCrown;
+      const title =
+        prefs.locale === 'pt-BR' ? '⚔ SEU TURNO' : '⚔ YOUR TURN';
+      const subtitle =
+        gameState.mode === 'local'
+          ? `${activePlayerName} · ${t.hud.round} ${gameState.roundNumber} · ${eraShort}`
+          : `${t.hud.round} ${gameState.roundNumber} · ${eraShort}`;
+      setTurnNotifyBanner({ key, title, subtitle });
+      const timer = window.setTimeout(() => setTurnNotifyBanner(null), 800);
       return () => window.clearTimeout(timer);
     }
-  }, [gameState?.turn, gameState?.roundNumber, gameState?.mode, gameState?.winner, screen, perspectiveColor, prefs.locale]);
+  }, [
+    gameState?.turn,
+    gameState?.turnIndex,
+    gameState?.roundNumber,
+    gameState?.era,
+    gameState?.mode,
+    gameState?.winner,
+    screen,
+    perspectiveColor,
+    prefs.locale,
+    t.hud.eraBlood,
+    t.hud.eraCrown,
+    t.hud.round,
+  ]);
 
-  // 200-second (03:20) Turn Countdown Timer
-  useEffect(() => {
-    if (
-      !gameState ||
-      screen !== 'playing' ||
-      showPause ||
-      opponentLeftModalOpen ||
-      gameState.mode === 'sandbox' ||
-      gameState.winner
-    ) {
-      return;
-    }
+  // Stable callback for TurnCountdownTimer timeout expiration
+  const handleTurnTimeout = useCallback(() => {
+    commitLocalAction({ type: 'PASS_TURN', reason: 'timeout' });
+    clearTargeting();
+    setSelectedPos(null);
+  }, [commitLocalAction, clearTargeting]);
 
-    const interval = window.setInterval(() => {
-      setTurnSecondsLeft((prev) => {
-        const next = prev - 1;
-        if (next <= 10 && next > 0 && isMyTurn) {
-          soundEngine.playSfx('timer_tick');
-        }
-        if (next <= 0) {
-          if (isMyTurn) {
-            commitLocalAction({ type: 'PASS_TURN', reason: 'timeout' });
-            clearTargeting();
-            setSelectedPos(null);
-          }
-          return 0;
-        }
-        return next;
-      });
-    }, 1000);
-
-    return () => window.clearInterval(interval);
-  }, [gameState, screen, showPause, opponentLeftModalOpen, isMyTurn, commitLocalAction, clearTargeting]);
+  const anyKingInCheck = useMemo(() => {
+    if (!gameState) return false;
+    return (
+      gameState.status === 'check' ||
+      isKingInCheck(gameState, perspectiveColor) ||
+      isKingInCheck(gameState, opponentColor)
+    );
+  }, [gameState, perspectiveColor, opponentColor]);
 
   // Tactical Bot Turn Scheduler (~650ms per atomic step; supports White or Black Bot after P2P Bot Takeover!)
   useEffect(() => {
@@ -1195,14 +1266,24 @@ export function App() {
       return;
     }
 
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      const botAct = chooseBotAction(gameState, gameState.botDifficulty);
-      if (botAct) {
-        setGameState((prev) => (prev ? dispatchGameAction(prev, botAct) : prev));
-      }
+      void (async () => {
+        await yieldToMain();
+        if (cancelled) return;
+        const { chooseBotAction } = await import('./game/ai');
+        if (cancelled) return;
+        const botAct = chooseBotAction(gameState, gameState.botDifficulty);
+        if (botAct && !cancelled) {
+          setGameState((prev) => (prev ? dispatchGameAction(prev, botAct) : prev));
+        }
+      })();
     }, 650);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [gameState, screen, showPause, opponentLeftModalOpen, localColor]);
 
   // Compute legal moves for selected piece (shows ALL classic + castling + gold-star enchanted destinations!)
@@ -1320,6 +1401,7 @@ export function App() {
       if (!card) return;
 
       setSelectedPos(null);
+      soundEngine.playCardSelect();
 
       if (card.targetSpec.scope === 'none') {
         executeCardPlay(card, idx);
@@ -1506,6 +1588,7 @@ export function App() {
         if (posEquals(selectedPos, pos)) {
           setSelectedPos(null);
         } else {
+          soundEngine.playPieceSelect();
           setSelectedPos(pos);
         }
       } else {
@@ -1727,6 +1810,104 @@ export function App() {
     [commitLocalAction, clearTargeting],
   );
 
+  // Clear floating hover card inspector whenever screen transitions
+  useEffect(() => {
+    clearHoveredCardInfo();
+  }, [screen]);
+
+  // Quietly warm gameplay stage chunks during browser idle time after Title Screen settles
+  useEffect(() => {
+    if (screen !== 'title') return;
+    const warm = () => {
+      void loadChessBoard45();
+      void loadPlayerHand();
+      void loadOpponentStage();
+      void loadGraveyardRail();
+      void loadCardHistoryRail();
+      void loadCardHoverInspectorHost();
+      void loadSceneBackdrop();
+      void loadTurnCountdownTimer();
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warm, { timeout: 2200 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(warm, 1400);
+    return () => window.clearTimeout(id);
+  }, [screen]);
+
+  // Memoized King-in-Check flags so header/banner JSX never recomputes check scans inline
+  const perspectiveKingInCheck = useMemo(
+    () => (gameState ? isKingInCheck(gameState, perspectiveColor) : false),
+    [gameState, perspectiveColor],
+  );
+  const opponentKingInCheck = useMemo(
+    () => (gameState ? isKingInCheck(gameState, opponentColor) : false),
+    [gameState, opponentColor],
+  );
+
+  // Stable callbacks preserving React.memo isolation on OpponentStage, GraveyardRail, CardHistoryRail, and PlayerHand
+  const handleHoverCard = useCallback(
+    (card: CardDefinition | null, note?: string, unplayableReason?: string) => {
+      setHoveredCardInfo(card ? { card, contextNote: note, unplayableReason } : null);
+    },
+    [],
+  );
+
+  const handlePickGraveyardType = useCallback((pt: PieceType) => {
+    setChosenGraveyardType(pt);
+    setTargetingStep('first_target');
+  }, []);
+
+  const handlePickMobileGraveyardType = useCallback((pt: PieceType) => {
+    setChosenGraveyardType(pt);
+    setTargetingStep('first_target');
+    setShowMobileHistory(false);
+  }, []);
+
+  const handlePassTurn = useCallback(() => {
+    commitLocalAction({ type: 'PASS_TURN' });
+    clearTargeting();
+    setSelectedPos(null);
+  }, [commitLocalAction, clearTargeting]);
+
+  const handleOpenDeckViewer = useCallback(() => {
+    setShowDeckViewer(true);
+  }, []);
+
+  const handleBloodSacrificeDraw = useCallback(() => {
+    commitLocalAction({ type: 'BLOOD_SACRIFICE', kind: 'draw_card' });
+  }, [commitLocalAction]);
+
+  const handleStartBloodSacrificeRevive = useCallback(
+    (pt: PieceType) => {
+      if (pt === 'king') return;
+      clearTargeting();
+      setSelectedPos(null);
+      setBloodSacrificeReviveType(pt);
+      setTargetingStep('blood_sacrifice_square');
+    },
+    [clearTargeting],
+  );
+
+  const canPlayAtIndex = useCallback(
+    (idx: number) => (gameState ? canPlayCard(gameState, activeHandColor, idx) : false),
+    [gameState, activeHandColor],
+  );
+
+  const getUnplayableReasonForHand = useCallback(
+    (idx: number) => {
+      if (!gameState) return undefined;
+      const reason = getCardUnplayableReason(gameState, activeHandColor, idx);
+      return reason ? formatUnplayableReason(reason, prefs.locale) : undefined;
+    },
+    [gameState, activeHandColor, prefs.locale],
+  );
+
   const isMatchScreen = screen === 'playing' || screen === 'gameover' || screen === 'lobby';
 
   return (
@@ -1766,31 +1947,34 @@ export function App() {
 
       {/* ONLINE P2P WAITING ROOM (Host creates & waits with code; Guest joins; both Ready up -> Match!) */}
       {screen === 'lobby' && p2pLobby && (
-        <WaitingRoom
-          locale={prefs.locale}
-          role={p2pRole}
-          p2pStatus={p2pStatus}
-          p2pError={p2pError}
-          lobby={p2pLobby}
-          customDecks={customDecks}
-          startingDuel={lobbyStartingDuel}
-          onToggleReady={handleToggleLobbyReady}
-          onHostSelectDeck={p2pRole === 'host' ? handleHostSelectDeck : undefined}
-          onGuestSelectDeck={handleGuestSelectDeck}
-          onOpenDeckBuilder={() => openCatalog('builder')}
-          onRetryJoin={p2pRole === 'guest' ? handleRetryJoinP2P : undefined}
-          onLeaveRoom={handleCancelP2P}
-        />
+        <Suspense fallback={null}>
+          <WaitingRoom
+            locale={prefs.locale}
+            role={p2pRole}
+            p2pStatus={p2pStatus}
+            p2pError={p2pError}
+            lobby={p2pLobby}
+            customDecks={customDecks}
+            startingDuel={lobbyStartingDuel}
+            onToggleReady={handleToggleLobbyReady}
+            onHostSelectDeck={p2pRole === 'host' ? handleHostSelectDeck : undefined}
+            onGuestSelectDeck={handleGuestSelectDeck}
+            onOpenDeckBuilder={() => openCatalog('builder')}
+            onRetryJoin={p2pRole === 'guest' ? handleRetryJoinP2P : undefined}
+            onLeaveRoom={handleCancelP2P}
+          />
+        </Suspense>
       )}
 
       {/* ACTIVE GAMEPLAY TABLETOP — Strict Zero-Scroll Single-Viewport */}
       {(screen === 'playing' || screen === 'gameover') && gameState && (
-        <div className="relative h-[100dvh] max-h-[100dvh] overflow-hidden flex flex-col justify-between z-10">
-          <SceneBackdrop
-            activeScene={gameState.activeScene}
-            locale={prefs.locale}
-            isBloodDecree={gameState.era === 'blood_decree'}
-          />
+        <Suspense fallback={<div className="h-[100dvh] w-full bg-[#08080A]" />}>
+          <div className="relative h-[100dvh] max-h-[100dvh] overflow-hidden flex flex-col justify-between z-10">
+            <SceneBackdrop
+              activeScene={gameState.activeScene}
+              locale={prefs.locale}
+              isBloodDecree={gameState.era === 'blood_decree'}
+            />
 
           {/* Compact Single-Row Top HUD Strip (Zero Website Nav) */}
           <header className="relative z-30 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5 bg-[#08080A]/88 border-b border-[#D4AF37]/25">
@@ -1826,41 +2010,40 @@ export function App() {
                   type="button"
                   data-testid="sandbox-hud-badge"
                   onClick={() => setSandboxDrawerOpen((v) => !v)}
-                  className={`px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-widest rounded-[2px] border shrink-0 transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-2.5 py-0.5 font-display text-[10px] font-bold uppercase tracking-wider sm:tracking-widest rounded-[2px] border shrink-0 transition-colors cursor-pointer ${
                     sandboxDrawerOpen
                       ? 'bg-[#2A1F42] border-[#C4B5FD] text-[#F3E8FF] hover:bg-[#372857]'
                       : 'bg-[#1B1726] border-[#D4AF37]/70 text-[#FFE594] hover:bg-[#272038]'
                   }`}
                 >
-                  {sandboxDrawerOpen
-                    ? prefs.locale === 'pt-BR'
-                      ? '⚙ SANDBOX: ABERTO ✕'
-                      : '⚙ SANDBOX: OPEN ✕'
-                    : prefs.locale === 'pt-BR'
-                      ? '⚙ ABRIR SANDBOX'
-                      : '⚙ OPEN SANDBOX'}
+                  <span className="sm:hidden">{sandboxDrawerOpen ? '⚙ ✕' : '⚙ SBX'}</span>
+                  <span className="hidden sm:inline">
+                    {sandboxDrawerOpen
+                      ? prefs.locale === 'pt-BR'
+                        ? '⚙ SANDBOX: ABERTO ✕'
+                        : '⚙ SANDBOX: OPEN ✕'
+                      : prefs.locale === 'pt-BR'
+                        ? '⚙ ABRIR SANDBOX'
+                        : '⚙ OPEN SANDBOX'}
+                  </span>
                 </button>
               ) : (
-                <span
-                  data-testid="turn-timer"
-                  title={
-                    prefs.locale === 'pt-BR'
-                      ? 'Tempo restante do turno (máx. 03:20)'
-                      : 'Remaining turn timer (max 03:20)'
+                <TurnCountdownTimer
+                  durationSeconds={TURN_TIMER_SECONDS}
+                  turnKey={`${gameState.seed}-${gameState.turnIndex ?? gameState.roundNumber}-${gameState.roundNumber}-${gameState.turn}`}
+                  paused={
+                    screen !== 'playing' ||
+                    showPause ||
+                    opponentLeftModalOpen ||
+                    Boolean(gameState.winner)
                   }
-                  className={`px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums border rounded-[2px] shrink-0 ${
-                    turnSecondsLeft <= 30
-                      ? 'bg-[#380E14] border-[#FF5A5A] text-[#FFE4E6] animate-pulse'
-                      : 'bg-[#13121A] border-[#D4AF37]/40 text-[#F4EFE6]'
-                  }`}
-                >
-                  ⏱ {formatTimerMMSS(turnSecondsLeft)}
-                </span>
+                  isMyTurn={isMyTurn}
+                  locale={prefs.locale}
+                  onTimeout={handleTurnTimeout}
+                />
               )}
 
-              {(gameState.status === 'check' ||
-                isKingInCheck(gameState, perspectiveColor) ||
-                isKingInCheck(gameState, opponentColor)) && (
+              {anyKingInCheck && (
                 <span
                   data-testid="check-hud-badge"
                   className="px-2 py-0.5 bg-[#3B1015] border border-[#FF5A5A] text-[#FFE4E6] font-display text-[10px] font-bold uppercase tracking-widest rounded-[2px] animate-pulse"
@@ -1874,6 +2057,26 @@ export function App() {
                 </span>
               )}
             </div>
+
+            {/* Center: Active Supreme Arena / Scene Indicator (never collides with Deck button!) */}
+            {gameState.activeScene.sceneId !== 'candle_hall' && (
+              <div
+                data-testid="active-scene-badge"
+                className="hidden md:flex items-center gap-1.5 px-2.5 py-0.5 border border-[#D4AF37]/45 bg-[#121017]/90 rounded-[2px] text-[10.5px] font-display font-bold tracking-[0.1em] uppercase text-[#E8C96B] truncate max-w-[260px] lg:max-w-[320px]"
+              >
+                <span aria-hidden="true">★</span>
+                <span className="truncate">
+                  {pickText(
+                    (SCENE_REGISTRY[gameState.activeScene.sceneId] ?? SCENE_REGISTRY.candle_hall)
+                      .name,
+                    prefs.locale,
+                  )}
+                </span>
+                <span className="font-mono text-[10px] text-[#B8B2A6] shrink-0">
+                  ({gameState.activeScene.turnsRemaining}t)
+                </span>
+              </div>
+            )}
 
             {/* Right Tabletop Controls: Mute, Mobile History, Glossary, Catalog 54, Settings, Pause */}
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -1945,7 +2148,26 @@ export function App() {
             </div>
           </header>
 
-          {/* Main 3-Layer Single-Viewport Tabletop: Opponent -> 90° Equal-Square Board + Rails -> Compact HUD + Hand + Deck */}
+          {/* Mobile Active Arena Ribbon (< md only) so active scene is visible on phones without touching Deck */}
+          {gameState.activeScene.sceneId !== 'candle_hall' && (
+            <div
+              data-testid="active-scene-badge-mobile"
+              className="md:hidden relative z-30 flex items-center justify-center gap-1.5 px-2 py-0.5 bg-[#121017]/92 border-b border-[#D4AF37]/30 text-[10px] font-display font-bold tracking-[0.12em] uppercase text-[#E8C96B]"
+            >
+              <span aria-hidden="true">★</span>
+              <span className="truncate">
+                {pickText(
+                  (SCENE_REGISTRY[gameState.activeScene.sceneId] ?? SCENE_REGISTRY.candle_hall).name,
+                  prefs.locale,
+                )}
+              </span>
+              <span className="font-mono text-[9.5px] text-[#B8B2A6] shrink-0">
+                ({gameState.activeScene.turnsRemaining}t)
+              </span>
+            </div>
+          )}
+
+          {/* Main 3-Layer Single-Viewport Tabletop: Opponent -> Responsive 3-Col Board Stage -> Compact HUD + Hand + Deck */}
           <main className="relative z-20 flex-1 flex flex-col items-center justify-between py-1 gap-1 min-h-0">
             <OpponentStage
               opponent={gameState.players[hudOpponentColor]}
@@ -1954,46 +2176,42 @@ export function App() {
               mood={opponentMood}
               burnFlash={opponentBurnFlash}
               isBot={gameState.mode === 'bot'}
-              onHoverCard={(card, note) =>
-                setHoveredCardInfo(card ? { card, contextNote: note } : null)
-              }
+              onHoverCard={handleHoverCard}
             />
 
-            <div className="relative w-full max-w-[1380px] mx-auto px-2 sm:px-4 flex items-center justify-center flex-1 min-h-0">
+            <div className="relative w-full max-w-[1420px] mx-auto px-2 sm:px-4 flex items-center justify-center lg:grid lg:grid-cols-[204px_minmax(0,1fr)_224px] xl:grid-cols-[224px_minmax(0,1fr)_248px] lg:items-center lg:gap-3 flex-1 min-h-0">
               {/* Non-blocking King-in-Check Warning Strip (reminds player movement stays free + Blood Decree -2 PV/+1 Mana drain!) */}
-              {!gameState.winner &&
-                (isKingInCheck(gameState, perspectiveColor) ||
-                  isKingInCheck(gameState, opponentColor)) && (
-                  <div
-                    role="status"
-                    data-testid="king-check-warning"
-                    className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-30 px-3 py-1 bg-[#2C0B10]/95 border border-[#FF5A5A]/85 rounded-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.85)] text-[11px] font-medium text-[#FFE4E6] whitespace-nowrap max-w-[92vw] truncate"
-                  >
-                    <span className="font-display font-bold text-[#FF8A8A] mr-1.5">
-                      {t.hud.checkBanner}
-                    </span>
-                    <span>
-                      {isKingInCheck(gameState, perspectiveColor)
-                        ? gameState.era === 'blood_decree'
-                          ? prefs.locale === 'pt-BR'
-                            ? 'Seu Rei está em xeque (-2 PV/rodada e +1 Mana p/ inimigo; movimento livre, mas Rei pode ser morto por -15 PV!)'
-                            : 'Your King is in check (-2 HP/round & +1 Mana to enemy; movement stays free, but King can be slain for -15 HP!)'
-                          : t.hud.checkFreeMoveHint
-                        : gameState.era === 'blood_decree'
-                          ? prefs.locale === 'pt-BR'
-                            ? 'Rei inimigo em xeque! Sangria de -2 PV e +1 Mana por rodada (ou capture por -15 PV).'
-                            : 'Enemy King in check! Draining -2 HP & +1 Mana each round (or capture for -15 HP).'
-                          : t.hud.enemyCheckHint}
-                    </span>
-                  </div>
-                )}
+              {!gameState.winner && (perspectiveKingInCheck || opponentKingInCheck) && (
+                <div
+                  role="status"
+                  data-testid="king-check-warning"
+                  className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-30 px-3 py-1 bg-[#2C0B10]/95 border border-[#FF5A5A]/85 rounded-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.85)] text-[10.5px] sm:text-[11px] font-medium text-[#FFE4E6] whitespace-nowrap max-w-[92vw] truncate"
+                >
+                  <span className="font-display font-bold text-[#FF8A8A] mr-1.5">
+                    {t.hud.checkBanner}
+                  </span>
+                  <span>
+                    {perspectiveKingInCheck
+                      ? gameState.era === 'blood_decree'
+                        ? prefs.locale === 'pt-BR'
+                          ? 'Seu Rei está em xeque (-2 PV/rodada e +1 Mana p/ inimigo; movimento livre, mas Rei pode ser morto por -15 PV!)'
+                          : 'Your King is in check (-2 HP/round & +1 Mana to enemy; movement stays free, but King can be slain for -15 HP!)'
+                        : t.hud.checkFreeMoveHint
+                      : gameState.era === 'blood_decree'
+                        ? prefs.locale === 'pt-BR'
+                          ? 'Rei inimigo em xeque! Sangria de -2 PV e +1 Mana por rodada (ou capture por -15 PV).'
+                          : 'Enemy King in check! Draining -2 HP & +1 Mana each round (or capture for -15 HP).'
+                        : t.hud.enemyCheckHint}
+                  </span>
+                </div>
+              )}
 
               {/* Sandbox Free Move Status Banner */}
               {gameState.mode === 'sandbox' && sandboxFreeMove && (
                 <div
                   role="status"
                   data-testid="sandbox-free-move-banner"
-                  className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-30 px-3 py-1 bg-[#1F1435]/95 border border-[#C4B5FD]/85 rounded-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.85)] text-[11px] font-medium text-[#F3E8FF] whitespace-nowrap max-w-[92vw] truncate"
+                  className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 z-30 px-3 py-1 bg-[#1F1435]/95 border border-[#C4B5FD]/85 rounded-[3px] shadow-[0_6px_20px_rgba(0,0,0,0.85)] text-[10.5px] sm:text-[11px] font-medium text-[#F3E8FF] whitespace-nowrap max-w-[92vw] truncate"
                 >
                   {prefs.locale === 'pt-BR'
                     ? '✦ MOVER LIVRE ATIVO: clique em qualquer peça e depois em qualquer casa para teleportar'
@@ -2001,8 +2219,21 @@ export function App() {
                 </div>
               )}
 
-              {/* Center Board Stage */}
-              <div className="relative flex flex-col items-center justify-center">
+              {/* Left Column: Always-Open Symmetric Graveyard / Cemitério Panel (Desktop >= 1024px) */}
+              <div className="hidden lg:flex items-center justify-start h-full min-h-0 dq-contain-layout">
+                <GraveyardRail
+                  state={gameState}
+                  perspectiveColor={activeHandColor}
+                  opponentColor={hudOpponentColor}
+                  locale={prefs.locale}
+                  eligibleGraveyardTypes={eligibleGraveyardTypes}
+                  isPickingGraveyard={targetingStep === 'choose_graveyard'}
+                  onPickGraveyardType={handlePickGraveyardType}
+                />
+              </div>
+
+              {/* Center Column: Board Stage + Centered Turn Start Crest */}
+              <div className="relative flex flex-col items-center justify-center min-w-0">
                 <ChessBoard45
                   state={gameState}
                   perspectiveColor={perspectiveColor}
@@ -2017,6 +2248,29 @@ export function App() {
                   sandboxSelectedSquare={gameState.mode === 'sandbox' ? sandboxSelectedSquare : null}
                   onSquareClick={handleSquareClick}
                 />
+
+                {/* Centered Turn Start Visual Crest right in the middle of the chessboard! */}
+                {turnNotifyBanner && (
+                  <div
+                    key={turnNotifyBanner.key}
+                    role="status"
+                    data-testid="turn-notify-banner"
+                    className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center px-3"
+                  >
+                    <div className="animate-turn-banner relative flex flex-col items-center text-center px-6 sm:px-9 py-3 sm:py-4 rounded-[5px] bg-[#120E08]/98 border-2 border-[#F6DE8D] shadow-[0_0_64px_rgba(212,175,55,0.62),0_16px_42px_rgba(0,0,0,0.96)] max-w-[92%]">
+                      <span className="pointer-events-none absolute top-1 left-1 w-2.5 h-2.5 border-t border-l border-[#FFE594]" />
+                      <span className="pointer-events-none absolute top-1 right-1 w-2.5 h-2.5 border-t border-r border-[#FFE594]" />
+                      <span className="pointer-events-none absolute bottom-1 left-1 w-2.5 h-2.5 border-b border-l border-[#FFE594]" />
+                      <span className="pointer-events-none absolute bottom-1 right-1 w-2.5 h-2.5 border-b border-r border-[#FFE594]" />
+                      <div className="font-display text-lg sm:text-2xl font-bold uppercase tracking-[0.22em] text-[#FFF0B3] drop-shadow-[0_2px_14px_rgba(232,201,107,0.75)]">
+                        {turnNotifyBanner.title}
+                      </div>
+                      <div className="mt-1 font-mono text-[10.5px] sm:text-xs font-semibold tracking-[0.12em] uppercase text-[#EFE9DC]">
+                        {turnNotifyBanner.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Subtle Floating Legend Strip when a piece is selected */}
                 {selectedPos && legalMoves.length > 0 && (
@@ -2033,35 +2287,17 @@ export function App() {
                 )}
               </div>
 
-              {/* Left Side Always-Open Symmetric Graveyard / Cemitério Panel (Desktop >= 1024px) */}
-              <div className="hidden lg:block fixed left-4 top-[148px] z-30">
-                <GraveyardRail
-                  state={gameState}
-                  perspectiveColor={activeHandColor}
-                  opponentColor={hudOpponentColor}
-                  locale={prefs.locale}
-                  eligibleGraveyardTypes={eligibleGraveyardTypes}
-                  isPickingGraveyard={targetingStep === 'choose_graveyard'}
-                  onPickGraveyardType={(pt) => {
-                    setChosenGraveyardType(pt);
-                    setTargetingStep('first_target');
-                  }}
-                />
-              </div>
-
-              {/* Right Side 10-Event Match History Panel (also shown in Sandbox whenever Drawer is closed!) */}
-              {(gameState.mode !== 'sandbox' || !sandboxDrawerOpen) && (
-                <div className="hidden lg:block fixed right-4 top-[148px] z-30">
+              {/* Right Column: 10-Turn Unified Match History Panel (also shown in Sandbox whenever Drawer is closed!) */}
+              <div className="hidden lg:flex items-center justify-end h-full min-h-0 dq-contain-layout">
+                {(gameState.mode !== 'sandbox' || !sandboxDrawerOpen) && (
                   <CardHistoryRail
                     state={gameState}
                     perspectiveColor={activeHandColor}
                     locale={prefs.locale}
-                    onHoverCard={(card, note) =>
-                      setHoveredCardInfo(card ? { card, contextNote: note } : null)
-                    }
+                    onHoverCard={handleHoverCard}
                   />
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             <PlayerHand
@@ -2072,42 +2308,22 @@ export function App() {
               isMyTurn={isMyTurn}
               turnPhase={gameState.turnPhase}
               extraMovesRemaining={gameState.players[activeHandColor].extraMovesRemaining}
-              canPlayAtIndex={(idx) => canPlayCard(gameState, activeHandColor, idx)}
-              getUnplayableReason={(idx) => {
-                const reason = getCardUnplayableReason(gameState, activeHandColor, idx);
-                return reason ? formatUnplayableReason(reason, prefs.locale) : undefined;
-              }}
+              canPlayAtIndex={canPlayAtIndex}
+              getUnplayableReason={getUnplayableReasonForHand}
               selectedCardIndex={selectedCardIndex}
               onSelectCard={handleSelectCard}
-              onHoverCard={(card, note, unplayableReason) =>
-                setHoveredCardInfo(card ? { card, contextNote: note, unplayableReason } : null)
-              }
+              onHoverCard={handleHoverCard}
               onCancelTargeting={clearTargeting}
-              onPassTurn={() => {
-                commitLocalAction({ type: 'PASS_TURN' });
-                clearTargeting();
-                setSelectedPos(null);
-              }}
-              onOpenDeckViewer={() => setShowDeckViewer(true)}
+              onPassTurn={handlePassTurn}
+              onOpenDeckViewer={handleOpenDeckViewer}
               canUseBloodSacrifice={canUseBloodSacrificeNow}
-              onBloodSacrificeDraw={() =>
-                commitLocalAction({ type: 'BLOOD_SACRIFICE', kind: 'draw_card' })
-              }
-              onStartBloodSacrificeRevive={(pt) => {
-                if (pt === 'king') return;
-                clearTargeting();
-                setSelectedPos(null);
-                setBloodSacrificeReviveType(pt);
-                setTargetingStep('blood_sacrifice_square');
-              }}
+              onBloodSacrificeDraw={handleBloodSacrificeDraw}
+              onStartBloodSacrificeRevive={handleStartBloodSacrificeRevive}
               bloodSacrificeReviveType={bloodSacrificeReviveType}
               targetingCard={targetingCard}
               targetingStep={targetingStep}
               eligibleGraveyardTypes={eligibleGraveyardTypes}
-              onPickGraveyardType={(pt) => {
-                setChosenGraveyardType(pt);
-                setTargetingStep('first_target');
-              }}
+              onPickGraveyardType={handlePickGraveyardType}
               onPickAshPactDiscard={handlePickAshPactDiscard}
               onPickAshPactReward={handlePickAshPactReward}
               ownerBurnCard={ownerBurnCard}
@@ -2116,30 +2332,27 @@ export function App() {
 
           {/* Developer Sandbox God-Mode Drawer */}
           {screen === 'playing' && gameState.mode === 'sandbox' && (
-            <SandboxDrawer
-              state={gameState}
-              locale={prefs.locale}
-              open={sandboxDrawerOpen}
-              onToggleOpen={() => setSandboxDrawerOpen((v) => !v)}
-              freeMoveMode={sandboxFreeMove}
-              onToggleFreeMove={() => {
-                setSandboxFreeMove((v) => !v);
-                setSelectedPos(null);
-              }}
-              perspective={localColor}
-              onFlipPerspective={() => setLocalColor((c) => oppositeColor(c))}
-              selectedSquare={sandboxSelectedSquare}
-              onMutate={handleSandboxMutate}
-            />
+            <Suspense fallback={null}>
+              <SandboxDrawer
+                state={gameState}
+                locale={prefs.locale}
+                open={sandboxDrawerOpen}
+                onToggleOpen={() => setSandboxDrawerOpen((v) => !v)}
+                freeMoveMode={sandboxFreeMove}
+                onToggleFreeMove={() => {
+                  setSandboxFreeMove((v) => !v);
+                  setSelectedPos(null);
+                }}
+                perspective={localColor}
+                onFlipPerspective={() => setLocalColor((c) => oppositeColor(c))}
+                selectedSquare={sandboxSelectedSquare}
+                onMutate={handleSandboxMutate}
+              />
+            </Suspense>
           )}
 
-          {/* Full-Detail Floating Hover Card Inspector */}
-          <CardHoverInspector
-            card={hoveredCardInfo?.card ?? null}
-            locale={prefs.locale}
-            contextNote={hoveredCardInfo?.contextNote}
-            unplayableReason={hoveredCardInfo?.unplayableReason}
-          />
+          {/* Full-Detail Floating Hover Card Inspector (zero root re-renders via external store) */}
+          <CardHoverInspectorHost locale={prefs.locale} />
 
           {/* Mobile / Tablet Slide-Over Played-Card History & Graveyard Drawer */}
           {showMobileHistory && (
@@ -2151,7 +2364,7 @@ export function App() {
               onClick={() => setShowMobileHistory(false)}
             >
               <div
-                className="w-[290px] max-w-[85vw] h-full p-2 bg-[#0B0A0F] border-l border-[#D4AF37]/45 flex flex-col gap-2"
+                className="w-[290px] max-w-[85vw] h-full p-2 bg-[#0B0A0F] border-l border-[#D4AF37]/45 flex flex-col gap-2 animate-drawer-in"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex justify-end">
@@ -2169,9 +2382,7 @@ export function App() {
                     perspectiveColor={activeHandColor}
                     locale={prefs.locale}
                     compactDrawer
-                    onHoverCard={(card, note) =>
-                      setHoveredCardInfo(card ? { card, contextNote: note } : null)
-                    }
+                    onHoverCard={handleHoverCard}
                   />
                   <GraveyardRail
                     state={gameState}
@@ -2181,33 +2392,18 @@ export function App() {
                     compactDrawer
                     eligibleGraveyardTypes={eligibleGraveyardTypes}
                     isPickingGraveyard={targetingStep === 'choose_graveyard'}
-                    onPickGraveyardType={(pt) => {
-                      setChosenGraveyardType(pt);
-                      setTargetingStep('first_target');
-                      setShowMobileHistory(false);
-                    }}
+                    onPickGraveyardType={handlePickMobileGraveyardType}
                   />
                 </div>
               </div>
             </div>
           )}
 
-          {/* Turn Start Visual Notification Toast */}
-          {turnNotifyBanner && (
-            <div
-              role="status"
-              data-testid="turn-notify-banner"
-              className="pointer-events-none fixed inset-x-4 top-14 z-50 flex justify-center"
-            >
-              <div className="px-5 py-2 rounded-[4px] bg-[#16130B]/95 border border-[#E8C96B] shadow-[0_0_30px_rgba(212,175,55,0.45)] font-display text-xs sm:text-sm font-bold uppercase tracking-[0.22em] text-[#FFE594]">
-                {turnNotifyBanner}
-              </div>
-            </div>
-          )}
+          {/* Turn Start Notification Crest now renders centered directly over the chessboard above */}
 
           {/* Transient Card Reveal Overlay (Veiled for hidden enemy Rituals!) */}
           {cardRevealBanner && (
-            <div className="pointer-events-none fixed top-16 left-4 z-40 hidden sm:flex flex-col items-start gap-1">
+            <div className="pointer-events-none fixed top-16 left-4 z-40 hidden sm:flex flex-col items-start gap-1 animate-card-reveal">
               <div className="px-2.5 py-1 bg-[#141218]/95 border border-[#D4AF37]/65 text-[11px] font-display uppercase tracking-widest text-[#F6DE8D]">
                 {cardRevealBanner.actorName}
               </div>
@@ -2244,7 +2440,7 @@ export function App() {
               className="pointer-events-none fixed inset-x-4 top-24 z-50 flex justify-center"
             >
               <div
-                className={`max-w-[520px] px-4 py-2 rounded-[4px] border shadow-[0_12px_36px_rgba(0,0,0,0.9)] text-xs sm:text-sm font-medium text-center ${
+                className={`max-w-[520px] px-4 py-2 rounded-[4px] border shadow-[0_12px_36px_rgba(0,0,0,0.9)] text-xs sm:text-sm font-medium text-center animate-modal-in ${
                   delayedBanner.kind === 'vigil'
                     ? 'bg-[#0B1724]/96 border-[#56B4F5] text-[#BAE6FD]'
                     : 'bg-[#1B0D07]/96 border-[#D95D24] text-[#FDBA74]'
@@ -2262,7 +2458,7 @@ export function App() {
               role="alert"
               className="pointer-events-none fixed inset-x-4 top-1/3 z-50 flex justify-center"
             >
-              <div className="max-w-[560px] px-6 py-4 bg-[#180A0D]/95 border-2 border-[#C23B3B] rounded-[4px] shadow-[0_0_60px_rgba(194,59,59,0.6)] text-center space-y-1.5">
+              <div className="max-w-[560px] px-6 py-4 bg-[#180A0D]/95 border-2 border-[#C23B3B] rounded-[4px] shadow-[0_0_60px_rgba(194,59,59,0.6)] text-center space-y-1.5 animate-modal-in">
                 <div className="font-display text-xl sm:text-2xl font-bold tracking-[0.2em] text-[#F6DE8D] uppercase">
                   ✦ {t.hud.eraBlood} ✦
                 </div>
@@ -2277,9 +2473,9 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label={t.hud.promoteTitle}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85 backdrop-blur-[2px]"
             >
-              <div className="bg-[#0E0E14] border border-[#D4AF37]/65 rounded-[4px] p-5 max-w-md w-full text-center space-y-4">
+              <div className="bg-[#0E0E14] border border-[#D4AF37]/65 rounded-[4px] p-5 max-w-md w-full text-center space-y-4 animate-modal-in">
                 <h2 className="font-display text-base font-bold uppercase tracking-widest text-[#E8C96B]">
                   {t.hud.promoteTitle}
                 </h2>
@@ -2323,9 +2519,9 @@ export function App() {
               role="dialog"
               aria-modal="true"
               data-testid="opponent-left-modal"
-              className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#050507]/88"
+              className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-[#050507]/88 backdrop-blur-[2px]"
             >
-              <div className="w-full max-w-[420px] bg-[#0E0E14] border-2 border-[#C23B3B] rounded-[4px] p-6 text-center space-y-4 shadow-[0_24px_70px_rgba(0,0,0,0.95)]">
+              <div className="w-full max-w-[420px] bg-[#0E0E14] border-2 border-[#C23B3B] rounded-[4px] p-6 text-center space-y-4 shadow-[0_24px_70px_rgba(0,0,0,0.95)] animate-modal-in">
                 <div className="text-3xl text-[#F87171]">⚠</div>
                 <h2 className="font-display text-lg font-bold uppercase tracking-[0.16em] text-[#FFE4E6]">
                   {prefs.locale === 'pt-BR'
@@ -2365,9 +2561,9 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label={t.pause.title}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85"
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/85 backdrop-blur-[2px]"
             >
-              <div className="w-full max-w-[360px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] p-6 space-y-3 text-center">
+              <div className="w-full max-w-[360px] max-h-[90dvh] overflow-y-auto bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] p-6 space-y-3 text-center animate-modal-in">
                 <h2 className="font-display text-xl font-bold uppercase tracking-[0.18em] text-[#F6DE8D] mb-4">
                   {t.pause.title}
                 </h2>
@@ -2417,12 +2613,14 @@ export function App() {
                 </button>
                 {gameState.mode === 'p2p' && (
                   <div className="pt-2 text-left">
-                    <P2PLogPanel
-                      locale={prefs.locale}
-                      role={p2pRole}
-                      roomCode={p2pRoomCode}
-                      p2pStatus={p2pStatus}
-                    />
+                    <Suspense fallback={null}>
+                      <P2PLogPanel
+                        locale={prefs.locale}
+                        role={p2pRole}
+                        roomCode={p2pRoomCode}
+                        p2pStatus={p2pStatus}
+                      />
+                    </Suspense>
                   </div>
                 )}
               </div>
@@ -2435,9 +2633,9 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label={t.gameover.victory}
-              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/88"
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/88 backdrop-blur-[2px]"
             >
-              <div className="w-full max-w-[440px] bg-[#0E0E14] border-2 border-[#D4AF37] rounded-[4px] p-6 text-center space-y-5 shadow-[0_24px_70px_rgba(0,0,0,0.95)]">
+              <div className="w-full max-w-[440px] max-h-[90dvh] overflow-y-auto bg-[#0E0E14] border-2 border-[#D4AF37] rounded-[4px] p-6 text-center space-y-5 shadow-[0_24px_70px_rgba(0,0,0,0.95)] animate-modal-in">
                 <div className="space-y-1.5">
                   <div className="text-3xl text-[#E8C96B]" aria-hidden="true">
                     {gameState.winner === perspectiveColor ? '♛' : gameState.winner ? '☠' : '✦'}
@@ -2555,54 +2753,59 @@ export function App() {
 
           {/* Remaining Deck Viewer Modal (Anti-spoiler sorted by Cost -> Name) */}
           {showDeckViewer && (
-            <DeckViewerModal
-              deckIds={gameState.players[activeHandColor].deck}
-              locale={prefs.locale}
-              onClose={() => setShowDeckViewer(false)}
-            />
+            <Suspense fallback={null}>
+              <DeckViewerModal
+                deckIds={gameState.players[activeHandColor].deck}
+                locale={prefs.locale}
+                onClose={() => setShowDeckViewer(false)}
+              />
+            </Suspense>
           )}
-        </div>
+          </div>
+        </Suspense>
       )}
 
-      {/* SHARED MODALS (accessible from Menu, Waiting Room & In-Game) */}
-      {showCatalog && (
-        <CatalogModal
-          locale={prefs.locale}
-          customDecks={customDecks}
-          initialTab={catalogInitialTab}
-          onSaveCustomDeck={(deck) =>
-            setCustomDecks((prev) => {
-              const exists = prev.some((d) => d.id === deck.id);
-              return exists ? prev.map((d) => (d.id === deck.id ? deck : d)) : [...prev, deck];
-            })
-          }
-          onDeleteCustomDeck={(id) => setCustomDecks((prev) => prev.filter((d) => d.id !== id))}
-          onClose={() => setShowCatalog(false)}
-        />
-      )}
+      {/* SHARED MODALS (lazy-loaded, accessible from Menu, Waiting Room & In-Game) */}
+      <Suspense fallback={null}>
+        {showCatalog && (
+          <CatalogModal
+            locale={prefs.locale}
+            customDecks={customDecks}
+            initialTab={catalogInitialTab}
+            onSaveCustomDeck={(deck) =>
+              setCustomDecks((prev) => {
+                const exists = prev.some((d) => d.id === deck.id);
+                return exists ? prev.map((d) => (d.id === deck.id ? deck : d)) : [...prev, deck];
+              })
+            }
+            onDeleteCustomDeck={(id) => setCustomDecks((prev) => prev.filter((d) => d.id !== id))}
+            onClose={() => setShowCatalog(false)}
+          />
+        )}
 
-      {showGlossary && (
-        <GlossaryModal locale={prefs.locale} onClose={() => setShowGlossary(false)} />
-      )}
+        {showGlossary && (
+          <GlossaryModal locale={prefs.locale} onClose={() => setShowGlossary(false)} />
+        )}
 
-      {showTutorial && (
-        <TutorialModal
-          locale={prefs.locale}
-          onClose={() => setShowTutorial(false)}
-          onOpenGlossary={() => {
-            setShowTutorial(false);
-            setShowGlossary(true);
-          }}
-        />
-      )}
+        {showTutorial && (
+          <TutorialModal
+            locale={prefs.locale}
+            onClose={() => setShowTutorial(false)}
+            onOpenGlossary={() => {
+              setShowTutorial(false);
+              setShowGlossary(true);
+            }}
+          />
+        )}
 
-      {showSettings && (
-        <SettingsModal
-          prefs={prefs}
-          onChangePrefs={setPrefs}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
+        {showSettings && (
+          <SettingsModal
+            prefs={prefs}
+            onChangePrefs={setPrefs}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

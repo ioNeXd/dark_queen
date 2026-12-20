@@ -36,9 +36,13 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
       aria-modal="true"
       aria-label={t.tutorial.title}
       data-testid="tutorial-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/88"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#050507]/88 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-[620px] bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] overflow-hidden">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[620px] max-h-[92dvh] overflow-y-auto bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[5px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] animate-modal-in"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
           <h2 className="font-display text-lg font-bold tracking-widest uppercase text-[#F4EFE6]">
@@ -122,7 +126,7 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
                 {CORE_EFFECT_LIST.map((eff) => (
                   <div
                     key={eff.id}
@@ -140,9 +144,13 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
                           ? isPt
                             ? 'Escudo: protege a peça contra ataque.'
                             : 'Shield: protects piece from attack.'
-                          : isPt
-                            ? 'Avança 1 casa; se bloqueada, ganha Égide.'
-                            : 'Steps 1 forward; if blocked, gains Aegis.'}
+                          : eff.id === 'candle'
+                            ? isPt
+                              ? 'Avança 1 casa; se bloqueada, ganha Égide.'
+                              : 'Steps 1 forward; if blocked, gains Aegis.'
+                            : isPt
+                              ? 'Ao ser capturada, reflete o mesmo dano de Sangue no atacante.'
+                              : 'When captured, reflects the exact Blood damage back to the attacker.'}
                     </div>
                   </div>
                 ))}

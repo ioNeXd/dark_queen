@@ -179,17 +179,18 @@ export const EFFECTS_REGISTRY: Record<OfficialEffectId, EffectRegistryEntry> = {
   },
   thorns: {
     id: 'thorns',
-    core: false,
+    core: true,
     name: { 'pt-BR': 'Espinhos de Ferro', en: 'Iron Thorns' },
     shortTag: { 'pt-BR': 'Espinhos', en: 'Thorns' },
     description: {
-      'pt-BR': 'Se esta peça for capturada, reflete dano de Sangue no atacante (convertido em Mana).',
-      en: 'If this piece is captured, reflects Blood damage back to the attacker (converted to Mana).',
+      'pt-BR':
+        'Se esta peça for capturada, reflete no atacante exatamente o mesmo dano de Sangue sofrido por ela (ex.: Peão -2 PV, Cavalo/Bispo -4 PV, Torre -6 PV, Dama -8 PV), convertido em Mana.',
+      en: 'If this piece is captured, reflects back to the attacker the exact Blood damage suffered by it (e.g., Pawn -2 HP, Knight/Bishop -4 HP, Rook -6 HP, Queen -8 HP), converted to Mana.',
     },
     accentHex: '#d95757',
     textClass: 'text-[#f07c7c]',
     badgeClass: 'bg-[#8c2323]/25 text-[#f07c7c] border-[#d95757]/55',
-    keywords: ['Espinhos', 'Thorns'],
+    keywords: ['Espinhos de Ferro', 'Espinhos', 'Iron Thorns', 'Thorns'],
   },
   counter_shackle: {
     id: 'counter_shackle',
@@ -269,10 +270,10 @@ export const CORE_EFFECT_LIST: EffectRegistryEntry[] = [
   EFFECTS_REGISTRY.iron_maiden,
   EFFECTS_REGISTRY.aegis,
   EFFECTS_REGISTRY.candle,
+  EFFECTS_REGISTRY.thorns,
 ];
 
 export const AUX_EFFECT_LIST: EffectRegistryEntry[] = [
-  EFFECTS_REGISTRY.thorns,
   EFFECTS_REGISTRY.counter_shackle,
   EFFECTS_REGISTRY.consecrated,
   EFFECTS_REGISTRY.queen_mode,
@@ -435,7 +436,10 @@ export function inspectPieceAt(
       id: 'thorns',
       name: def.name[locale],
       description: def.description[locale],
-      turnsLabel: `-${piece.thornDamage} PV`,
+      turnsLabel:
+        locale === 'pt-BR'
+          ? `Reflete -${reward.bloodDamage} PV`
+          : `Reflects -${reward.bloodDamage} HP`,
       textClass: def.textClass,
       badgeClass: def.badgeClass,
     });

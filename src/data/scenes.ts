@@ -106,30 +106,30 @@ export const SCENE_REGISTRY: Record<SceneId, SceneDefinition> = {
   },
 };
 
-export const TITLE_KEY_ART_URL = './src/assets/images/dark_queen_woodcut_bg.jpg';
+export const TITLE_KEY_ART_URL = './src/assets/images/dark_queen_woodcut_bg.webp';
 
 export const OPPONENT_CHARACTERS: OpponentCharacterDef[] = [
   {
     id: 'oracle',
-    imageUrl: './src/assets/images/opponent_oracle_1797541101980.jpg',
+    imageUrl: './src/assets/images/opponent_oracle_1797541101980.webp',
     defaultBotName: { 'pt-BR': 'MALAKOR', en: 'MALAKOR' },
     title: { 'pt-BR': 'Oráculo do Ossuário', en: 'Ossuary Oracle' },
   },
   {
     id: 'widow',
-    imageUrl: './src/assets/images/opponent_widow_1797541102892.jpg',
+    imageUrl: './src/assets/images/opponent_widow_1797541102892.webp',
     defaultBotName: { 'pt-BR': 'VESPERA', en: 'VESPERA' },
     title: { 'pt-BR': 'Duquesa do Véu', en: 'Duchess of the Veil' },
   },
   {
     id: 'inquisitor',
-    imageUrl: './src/assets/images/opponent_inquisitor_1797541102459.jpg',
+    imageUrl: './src/assets/images/opponent_inquisitor_1797541102459.webp',
     defaultBotName: { 'pt-BR': 'CORVUS', en: 'CORVUS' },
     title: { 'pt-BR': 'Carcereiro das Correntes', en: 'Chain Jailer' },
   },
   {
     id: 'scribe',
-    imageUrl: './src/assets/images/opponent_scribe_1797541103195.jpg',
+    imageUrl: './src/assets/images/opponent_scribe_1797541103195.webp',
     defaultBotName: { 'pt-BR': 'SOLARIS', en: 'SOLARIS' },
     title: { 'pt-BR': 'Escriba do Astrolábio', en: 'Astrolabe Scribe' },
   },

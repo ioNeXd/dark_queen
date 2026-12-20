@@ -110,7 +110,7 @@ export const TIMING_AURA: Record<
   },
 };
 
-export const TarotCardView: React.FC<TarotCardViewProps> = ({
+export const TarotCardView: React.FC<TarotCardViewProps> = React.memo(({
   card,
   locale,
   playable = true,
@@ -148,7 +148,7 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         aria-label={ariaLabel ?? `${cardName} — ${card.cost} Mana — ${timingLabel}. ${cardDesc}`}
         className={[
           'group relative flex flex-col shrink-0 text-left select-none rounded-[5px] border transition-all duration-150 overflow-hidden',
-          'w-[82px] h-[112px] sm:w-[92px] sm:h-[122px] lg:w-[98px] lg:h-[128px]',
+          'w-[66px] h-[94px] sm:w-[86px] sm:h-[116px] lg:w-[92px] lg:h-[122px] xl:w-[98px] xl:h-[128px]',
           'bg-[#0B0A0F] text-[#F4EFE6]',
           selected
             ? `${aura.borderSelected} ${aura.selectedShadow} -translate-y-3 z-30`
@@ -169,6 +169,10 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         <img
           src={plate.imageUrl}
           alt=""
+          width={560}
+          height={750}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:brightness-110"
           style={{
@@ -215,7 +219,7 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         {/* Card Name anchored cleanly at bottom */}
         <div className="relative mt-auto z-20 px-1.5 pb-1.5 pt-3 text-center">
           <div
-            className={`font-display text-[10px] sm:text-[10.5px] font-bold leading-[1.15] tracking-wide line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.98)] ${
+            className={`font-display text-[8.5px] sm:text-[10.5px] font-bold leading-[1.15] tracking-normal sm:tracking-wide line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.98)] ${
               isDimmed ? 'text-[#B8B2A6]' : 'text-[#F4EFE6]'
             }`}
           >
@@ -258,6 +262,10 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
         <img
           src={plate.imageUrl}
           alt=""
+          width={560}
+          height={750}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover transition-transform duration-300 group-hover:brightness-110"
           style={{
@@ -312,4 +320,5 @@ export const TarotCardView: React.FC<TarotCardViewProps> = ({
       </div>
     </Tag>
   );
-};
+});
+TarotCardView.displayName = 'TarotCardView';

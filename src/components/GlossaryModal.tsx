@@ -21,11 +21,11 @@ export const GlossaryModal: React.FC<Props> = ({ locale, onClose }) => {
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-2.5 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-4xl max-h-[88vh] flex flex-col rounded-md border border-[#D4AF37]/50 bg-[#100f16] shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden"
+        className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-md border border-[#D4AF37]/50 bg-[#100f16] shadow-[0_24px_80px_rgba(0,0,0,0.92)] overflow-hidden animate-modal-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -153,7 +153,7 @@ export const GlossaryModal: React.FC<Props> = ({ locale, onClose }) => {
                   <Flame className="w-3.5 h-3.5" />
                   {isPt ? 'Efeitos Principais das Cartas' : 'Core Card Effects'}
                 </h3>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {CORE_EFFECT_LIST.map((eff) => (
                     <div
                       key={eff.id}

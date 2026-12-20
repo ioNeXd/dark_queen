@@ -34,9 +34,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.settings.title}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#050507]/88"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-[#050507]/88 backdrop-blur-[2px]"
     >
-      <div className="w-full max-w-[540px] max-h-[90vh] overflow-y-auto bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[540px] max-h-[90dvh] overflow-y-auto bg-[#0E0E14] border border-[#D4AF37]/60 rounded-[4px] shadow-[0_24px_64px_rgba(0,0,0,0.92)] animate-modal-in"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#D4AF37]/30 bg-[#12121A]">
           <h2 className="font-display text-lg font-bold tracking-widest uppercase text-[#F4EFE6]">

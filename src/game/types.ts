@@ -474,6 +474,8 @@ export interface GameEventLog {
   id: string;
   seq: number;
   round: number;
+  turnIndex?: number;
+  turnOwner?: PlayerColor;
   actor: PlayerColor;
   type:
     | 'move'
@@ -519,6 +521,7 @@ export interface GameState {
   deckPlayMode: DeckPlayMode;
   turn: PlayerColor;
   turnPhase: TurnPhase;
+  turnIndex: number; // Monotonic per-turn counter so all actions in a turn stay in 1 log block
   roundNumber: number; // Full round counter: increments after Black passes
   era: MatchEra;
   board: (Piece | null)[][];
