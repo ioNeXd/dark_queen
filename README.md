@@ -9,7 +9,7 @@
 - **Duas Eras de Combate**
   - **Era da Coroa (Rodadas 1–3):** xadrez clássico com Xeque-Mate imediato; as cartas vão sendo acumuladas na mão (1 → 2 → 3) ainda seladas enquanto o tabuleiro se posiciona.
   - **O Decreto do Sangue (Rodada 4+):** o selo se rompe com **6 de Mana inicial** + reserva progressiva (+1 a cada 2 rodadas, até 10); o Xeque-Mate dá lugar à guerra de **Sangue (45 PV)**, onde cada captura causa dano de Sangue e converte metade em Mana para o atacante.
-- **54 Cartas de Tarô Data-Driven** distribuídas em 4 famílias táticas (*Coroa*, *Sangue*, *Sombra* e *Arcano*), incluindo **Cartas Supremas ★** que transformam a arena e a trilha sonora por 4 turnos.
+- **54 Cartas de Tarô Data-Driven** distribuídas em 5 famílias táticas (*Movimento*, *Ressurreição*, *Defesa*, *Ataque* e *Controle*), incluindo **8 Cartas Supremas ★** que transformam a arena e a trilha sonora por 4 turnos.
 - **Regras Completas de Xadrez + Magia Tática:** Roque (pequeno e grande, em qualquer Era), promoção de Peão com 5ª opção de sacrifício por +4 cartas aleatórias, **Sacrifício de Sangue** (1x por turno), **Espinhos de Ferro** (reflexo exato do dano de Sangue), **Vigílias** e **Presságios**, além de **Histórico Unificado por Rodada**.
 - **4 Modos de Jogo:**
   1. **Solo vs Bot** — IA tática com escolha de oponentes do universo Dark Queen.
@@ -61,7 +61,8 @@ Acesse `http://localhost:3000` no navegador.
 ├── docs/
 │   ├── GAME_RULES.md              # Manual completo de regras, Eras, Sangue->Mana e cartas
 │   ├── ARCHITECTURE.md            # Arquitetura da engine, P2P (WebRTC+MQTT-WSS) e áudio
-│   └── PERFORMANCE.md             # Auditoria Lighthouse/CWV e otimizações aplicadas
+│   ├── PERFORMANCE.md             # Auditoria Lighthouse/CWV e otimizações aplicadas
+│   └── GODOT_BLUEPRINT.md         # Direcionamento completo para portar/criar no Godot 4
 ├── public/
 │   ├── manifest.webmanifest       # Metadados de aplicativo web instalável
 │   └── robots.txt                 # Diretivas de indexação SEO
@@ -101,4 +102,5 @@ Para ativar no seu repositório: **Settings → Pages → Build and deployment �
 - [Manual de Regras do Jogo (`docs/GAME_RULES.md`)](docs/GAME_RULES.md)
 - [Arquitetura Técnica e Rede P2P (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)
 - [Performance, Lighthouse e Core Web Vitals (`docs/PERFORMANCE.md`)](docs/PERFORMANCE.md)
+- [Blueprint para Godot 4 (`docs/GODOT_BLUEPRINT.md`)](docs/GODOT_BLUEPRINT.md)
 - [Guia de Contribuição (`CONTRIBUTING.md`)](CONTRIBUTING.md)

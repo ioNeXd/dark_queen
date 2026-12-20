@@ -70,8 +70,8 @@ Quando uma peça protegida por **Espinhos de Ferro** é capturada, o atacante so
 
 ## 5. Catálogo de 54 Cartas e Baralhos
 
-- **Total de Cartas:** **54 cartas únicas**, organizadas em 4 famílias (*Coroa*, *Sangue*, *Sombra* e *Arcano*).
-- **Cartas Supremas ★:** efeitos de alto impacto que também transformam a arena e a música da partida por **4 turnos**.
+- **Total de Cartas:** **54 cartas únicas**, organizadas em 5 famílias (*Movimento*, *Ressurreição*, *Defesa*, *Ataque* e *Controle*) e 4 categorias de momento (*Súbito*, *Ritual*, *Vigília* e *Presságio*).
+- **8 Cartas Supremas ★:** efeitos de alto impacto que também transformam a arena (entre 7 cenários vivos) e a música da partida por **4 turnos**.
 - **Aleatoriedade do Baralho:** seja no modo **Baralho Geral (54 cartas)**, **Baralhos de Classe** ou **Baralho Personalizado**, a pilha de compras passa por embaralhamento determinístico (Fisher-Yates com semente da partida) garantindo sorteio justo e sincronizável no modo Online P2P.
 - **Regras de Baralho Personalizado:**
   - Mínimo de **30 cartas** e máximo de **54 cartas**;
